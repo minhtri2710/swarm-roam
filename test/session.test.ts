@@ -271,7 +271,8 @@ it("records nothing where bash is switched off", async () => {
 it("lets a member set only its own tasks", async () => {
 	const tried = queued<{ error: string }>(
 		"vera",
-		`try { await ${T}tasks({ swarm: "${swarm}", items: [{ id: "file", status: "open" }] }) } catch (error) { return { error: String(error) } }`,
+		`await ${T}note({ swarm: "${swarm}", text: "@Ann looks good, @coordinator" });
+try { await ${T}tasks({ swarm: "${swarm}", items: [{ id: "file", status: "open" }] }) } catch (error) { return { error: String(error) } }`,
 	);
 	await main('await tools.pi__subagents__tools__send({ to: "vera", message: "Try" });');
 	assert.match((await tried).error, /your own tasks/);
@@ -289,6 +290,20 @@ return await ${T}cleanup({ swarm: "${swarm}" });`,
 	);
 	assert.deepEqual(kept, []);
 	assert.equal(removed.length, 3);
+	const { notes, integration } = await read(swarm);
+	const at = integration!.sha.slice(0, 7);
+	assert.deepEqual(
+		notes.map(({ n, by, to, text }) => [n, by, to.join(), text]),
+		[
+			[1, "coordinator", "ann", "Write ann.txt"],
+			[2, "coordinator", "vera", "Check ann.txt"],
+			[3, "coordinator", "", `Merged into ${integration!.branch} at ${at}`],
+			[4, "vera", "ann", `Check of file failed at ${at}: $ exit 4`],
+			[5, "vera", "ann", `Check of file passed at ${at}: read it`],
+			[6, "vera", "coordinator,ann", "@Ann looks good, @coordinator"],
+			[7, "coordinator", "", "Finished: ann.txt is there"],
+		],
+	);
 	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
 	assert.match(git(dir, "branch", "--list", "swarm/*"), /^swarm\/\w+\/integration$/);
 	await main("return []");

@@ -99,10 +99,13 @@ export const TaskItem = obj({
 });
 export type TaskItem = Static<typeof TaskItem>;
 
-const Note = obj({ by: str(), at: int(), text: str() });
+const NoteV1 = obj({ by: str(), at: int(), text: str() });
+/** A post on the board. `n`: its number, which goes on when old posts are dropped; `to`: the members it names. */
+const Note = obj({ n: int(), by: str(), to: arr(str()), at: int(), text: str() });
+export type Note = Static<typeof Note>;
 export const Integration = obj({ branch: str(), path: opt(str()), sha: str(), verdict: opt(Verdict) });
 
-export const SwarmState = obj({
+const SWARM = {
 	/** Goes up with every change of the plan and every stop: an approval names the one it is for. */
 	revision: int(),
 	goal: str(),
@@ -112,9 +115,11 @@ export const SwarmState = obj({
 	base: opt(str()),
 	integration: opt(Integration),
 	tasks: arr(Task),
-	notes: arr(Note),
 	finished: opt(str()),
-});
+};
+export const SwarmStateV1 = obj({ ...SWARM, notes: arr(NoteV1) });
+export type SwarmStateV1 = Static<typeof SwarmStateV1>;
+export const SwarmState = obj({ ...SWARM, notes: arr(Note) });
 export type SwarmState = Static<typeof SwarmState>;
 
 export const Plan = obj({ goal: Goal, members: arr(PlanMember, { min: 1, max: MAX_MEMBERS }) });
@@ -123,10 +128,10 @@ export type Plan = Static<typeof Plan>;
 const By = str({ min: 1, max: 200 });
 export const Judged = obj({ unproven: opt(str()), notice: opt(str()) });
 
-export const SwarmKind = swarmPlugin.thing("swarm", {
+export const SwarmKindV1 = swarmPlugin.thing("swarm", {
 	version: 1,
 	make: { atLeast: editor, for: "agents" },
-	state: { swarm: SwarmState },
+	state: { swarm: SwarmStateV1 },
 	methods: {
 		approve: method(obj({ revision: int() })),
 		edit: method(obj({ revision: int(), plan: Plan })),
@@ -168,6 +173,9 @@ export const SwarmKind = swarmPlugin.thing("swarm", {
 	},
 	input: Plan,
 });
+
+/** Version 2: notes are posts, with a number and whom they are for. */
+export const SwarmKind = SwarmKindV1.evolve((e) => e.state("swarm", SwarmState));
 
 export type SwarmId = IdOf<typeof SwarmKind>;
 

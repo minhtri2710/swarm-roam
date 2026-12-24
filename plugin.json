@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "beowulf.swarm",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Swarm",
 	"description": "A team of subagents on one goal: a plan people approve, a git worktree per member, tasks with checks, and a board beside the conversation.",
 	"icon": "group",

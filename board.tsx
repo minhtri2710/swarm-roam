@@ -1,5 +1,5 @@
-// The board: a swarm's plan to approve or edit, its members, tasks with their last check, the merged result and notes.
-import { Button, Checkbox, ControlAndLabel, Heading, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+// The board: a swarm's goal and state above three tabs: its tasks, merged result and posts; its members; and the graph.
+import { Button, Checkbox, ControlAndLabel, Stack, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
 import { sessionOf } from "@earendil-works/pi-roam/v1";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { ErrorLine, type ThingViewProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -7,12 +7,23 @@ import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { SubagentPane } from "@earendil-works/pi-roam/v1/web/subagents";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useState } from "react";
+import { Bee, type BeeState, beeOf, coordinatorBee } from "./bee.tsx";
 import styles from "./board.module.css";
-import type { Member, PlanMember, SwarmKind, SwarmState, Task, Verdict } from "./contract.ts";
+import {
+	COORDINATOR,
+	type Member,
+	type Note,
+	type PlanMember,
+	type SwarmKind,
+	type SwarmState,
+	type Task,
+	type Verdict,
+} from "./contract.ts";
+import { Graph } from "./graph.tsx";
 import { messages } from "./messages.ts";
 
 export const BOARD_READ = ["swarm"] as const;
-const AGENT_READ = ["subagents"] as const;
+const AGENT_READ = ["subagents", "conversations", "main"] as const;
 
 type Props = ThingViewProps<typeof SwarmKind, typeof BOARD_READ>;
 const short = (sha: string) => sha.slice(0, 7);
@@ -21,65 +32,210 @@ export function Board({ held, workspace }: Props) {
 	const { swarm } = held.data;
 	const { t } = useMessages(messages);
 	const agent = useSessionAgent(sessionOf(workspace), AGENT_READ);
-	const subagents = agent.kind === "ready" ? agent.held.data.subagents.rows : [];
+	const session = agent.kind === "ready" ? agent.held.data : undefined;
+	const subagents = session?.subagents.rows ?? [];
+	const side = useSessionSide();
 	const [editing, setEditing] = useState(false);
+	const [picked, setPicked] = useState<string>();
 	const decide = swarm.finished === undefined ? held.can.decide : undefined;
 	if (editing && decide !== undefined)
 		return <PlanForm decide={decide} key={swarm.revision} onDone={() => setEditing(false)} swarm={swarm} />;
+
+	const main = session?.conversations.rows.find(({ conversation }) => conversation === session.main);
+	const rowOf = (name: string) =>
+		swarm.members.some((member) => member.started && member.name === name)
+			? subagents.find((row) => row.name === name)
+			: undefined;
+	const bee = (name: string): Shown => {
+		if (name === COORDINATOR) return { name, state: coordinatorBee(swarm, main?.run.kind) };
+		const row = rowOf(name);
+		return {
+			name,
+			state: beeOf(swarm, row?.run.kind),
+			open: side === undefined || row === undefined ? undefined : () => side.open(SubagentPane, row.conversation),
+		};
+	};
+	const draft = !swarm.approved && swarm.finished === undefined;
 	return (
-		<Stack className={styles.board} gap="medium" data-swarm-board="">
-			<Section title={t("goal")}>
-				<Text className={styles.text}>{swarm.goal}</Text>
-				<Text data-swarm-state="">
-					{swarm.finished !== undefined ? t("finished") : swarm.approved ? t("running") : t("draft")}
-				</Text>
-				{swarm.finished === undefined ? null : <Text className={styles.text}>{swarm.finished}</Text>}
-				{decide === undefined ? null : (
-					<Actions decide={decide} onEdit={() => setEditing(true)} subagents={subagents} swarm={swarm} />
-				)}
-			</Section>
-			<Section title={t("members")}>
-				{swarm.members.map((member) => (
-					<MemberRow key={member.name} member={member} row={subagents.find(({ name }) => name === member.name)} />
-				))}
-			</Section>
-			<Section title={t("tasks")}>
-				{swarm.tasks.length === 0 ? <Text className={styles.faded}>{t("noTasks")}</Text> : null}
-				{swarm.tasks.map((task) => (
-					<TaskRow key={task.id} task={task} />
-				))}
-			</Section>
-			{swarm.integration === undefined ? null : (
-				<Section title={t("merged")}>
-					<Text>{swarm.integration.branch}</Text>
-					{swarm.integration.verdict === undefined ? (
-						<Text className={styles.faded}>{t("unchecked", short(swarm.integration.sha))}</Text>
-					) : (
-						<Check verdict={swarm.integration.verdict} />
+		<div className={styles.board} data-swarm-board="">
+			<div className={styles.head}>
+				<Bee crowned large state={bee(COORDINATOR).state} />
+				<Stack gap="small">
+					<Fold lines={3} text={swarm.goal} />
+					<Text className={styles.faded} data-swarm-state="">
+						{swarm.finished !== undefined ? t("finished") : swarm.approved ? t("running") : t("draft")}
+					</Text>
+					{swarm.finished === undefined ? null : <Fold lines={3} text={swarm.finished} />}
+					{decide === undefined ? null : (
+						<Actions decide={decide} onEdit={() => setEditing(true)} subagents={subagents} swarm={swarm} />
 					)}
-				</Section>
-			)}
-			{swarm.notes.length === 0 ? null : (
-				<Section title={t("notes")}>
-					{swarm.notes.toReversed().map(({ by, at, text }) => (
-						<Text className={styles.text} key={`${at}:${by}:${text}`}>
-							<strong>{by}</strong> {text}
-						</Text>
+				</Stack>
+			</div>
+			<Tabs.Root onValueChange={setPicked} value={picked ?? (draft ? "members" : "board")}>
+				<Tabs.List aria-label={t("kindTitle")}>
+					<Tabs.Tab value="board">{t("board")}</Tabs.Tab>
+					<Tabs.Tab value="members">{t("members")}</Tabs.Tab>
+					<Tabs.Tab value="graph">{t("graph")}</Tabs.Tab>
+					<Tabs.Indicator />
+				</Tabs.List>
+				<Tabs.Panel className={styles.panel} value="board">
+					{swarm.tasks.length === 0 ? null : (
+						<details>
+							<summary>
+								{t(
+									"tasksDone",
+									swarm.tasks.filter(({ status }) => status === "done").length,
+									swarm.tasks.length,
+								)}
+							</summary>
+							{swarm.tasks.map((task) => (
+								<TaskRow key={task.id} task={task} />
+							))}
+						</details>
+					)}
+					{swarm.integration === undefined ? null : (
+						<div>
+							<Text>{t("merged", swarm.integration.branch)}</Text>
+							{swarm.integration.verdict === undefined ? (
+								<Text className={styles.faded}>{t("unchecked", short(swarm.integration.sha))}</Text>
+							) : (
+								<Check verdict={swarm.integration.verdict} />
+							)}
+						</div>
+					)}
+					{swarm.notes.length === 0 ? <Text className={styles.faded}>{t("noPosts")}</Text> : null}
+					{swarm.notes.map((note) => (
+						<Post bee={bee} key={note.n} note={note} />
 					))}
-				</Section>
-			)}
-		</Stack>
+				</Tabs.Panel>
+				<Tabs.Panel className={styles.panel} value="members">
+					<Row shown={bee(COORDINATOR)} />
+					{swarm.members.map((member) => (
+						<MemberRow key={member.name} member={member} shown={bee(member.name)} />
+					))}
+				</Tabs.Panel>
+				<Tabs.Panel className={styles.panel} value="graph">
+					<Graph
+						names={[COORDINATOR, ...swarm.members.map(({ name }) => name)]}
+						node={(name) => <Portrait shown={bee(name)} withName />}
+						notes={swarm.notes}
+					/>
+				</Tabs.Panel>
+			</Tabs.Root>
+		</div>
 	);
 }
 
-function Section({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+/** Who is shown: what it does now, and what opens its conversation where there is one to open. */
+type Shown = { readonly name: string; readonly state: BeeState; readonly open?: (() => void) | undefined };
+
+const STATE_WORDS = {
+	working: "stateBusy",
+	idle: "stateIdle",
+	approval: "stateApproval",
+	failed: "stateFailed",
+	stopped: "stateStopped",
+	new: "stateNew",
+} as const;
+
+function Name({ shown: { name, open } }: { readonly shown: Shown }) {
+	const { t } = useMessages(messages);
+	if (open === undefined) return <strong>@{name}</strong>;
 	return (
-		<Stack gap="small">
-			<Heading level={2} size={4}>
-				{title}
-			</Heading>
-			{children}
-		</Stack>
+		<button aria-label={t("open", name)} className={styles.opener} onClick={open} type="button">
+			<strong>@{name}</strong>
+		</button>
+	);
+}
+
+/** A bee with its state in words; a press on the bee does what one on the name does, which the keyboard reaches. */
+function Portrait({ shown, withName }: { readonly shown: Shown; readonly withName?: boolean }) {
+	const { t } = useMessages(messages);
+	const bee = <Bee crowned={shown.name === COORDINATOR} state={shown.state} />;
+	return (
+		<div className={styles.portrait}>
+			{shown.open === undefined ? (
+				bee
+			) : (
+				<button aria-hidden="true" className={styles.opener} onClick={shown.open} tabIndex={-1} type="button">
+					{bee}
+				</button>
+			)}
+			{withName ? <Name shown={shown} /> : null}
+			<span className={styles.faded}>{t(STATE_WORDS[shown.state])}</span>
+		</div>
+	);
+}
+
+function Row({
+	shown,
+	words = [],
+	children,
+}: {
+	readonly shown: Shown;
+	readonly words?: readonly string[];
+	readonly children?: ReactNode;
+}) {
+	return (
+		<div className={styles.row} data-swarm-member={shown.name}>
+			<Portrait shown={shown} />
+			<div>
+				<Text>
+					<Name shown={shown} /> <span className={styles.faded}>{words.join(" · ")}</span>
+				</Text>
+				{children}
+			</div>
+		</div>
+	);
+}
+
+function Post({ note, bee }: { readonly note: Note; readonly bee: (name: string) => Shown }) {
+	const { t } = useMessages(messages);
+	const { n, by, to, at, text } = note;
+	return (
+		<div className={styles.row} data-swarm-post={n}>
+			<Portrait shown={bee(by)} />
+			<div>
+				<div className={styles.line}>
+					<Text>
+						<Name shown={bee(by)} />
+						{to.length === 0 ? null : " →"}
+						{to.map((name) => (
+							<span key={name}>
+								{" "}
+								<Name shown={bee(name)} />
+							</span>
+						))}
+					</Text>
+					<Text className={styles.faded}>
+						#{n} ·{" "}
+						<time dateTime={new Date(at).toISOString()} title={t("when", at)}>
+							{t("clock", at)}
+						</time>
+					</Text>
+				</div>
+				<Fold text={text} />
+			</div>
+		</div>
+	);
+}
+
+/** A text, a long one cut after `lines` lines until opened. */
+function Fold({ text, lines = 4 }: { readonly text: string; readonly lines?: number }) {
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState(false);
+	const long = text.length > lines * 60 || text.split("\n").length > lines;
+	return (
+		<div>
+			<Text className={`${styles.text} ${long && !open ? styles.folded : ""}`} style={{ WebkitLineClamp: lines }}>
+				{text}
+			</Text>
+			{long ? (
+				<Button aria-expanded={open} density="compact" hierarchy="tertiary" onClick={() => setOpen(!open)}>
+					{t(open ? "less" : "more")}
+				</Button>
+			) : null}
+		</div>
 	);
 }
 
@@ -216,39 +372,20 @@ const planMember = ({ name, brief, model, worktree, verifier }: Member): PlanMem
 	...(verifier ? { verifier } : {}),
 });
 
-const RUN_WORDS = { busy: "stateBusy", idle: "stateIdle", failed: "stateFailed", stopped: "stateStopped" } as const;
-
-function MemberRow({ member, row }: { readonly member: Member; readonly row: SubagentRow | undefined }) {
+function MemberRow({ member, shown }: { readonly member: Member; readonly shown: Shown }) {
 	const { t } = useMessages(messages);
-	const side = useSessionSide();
 	const words = [
-		t(member.started && row !== undefined ? RUN_WORDS[row.run.kind] : "stateNew"),
 		...(member.verifier ? [t("verifier")] : []),
 		member.branch ?? t(member.worktree ? "ownBranch" : "sharedFolder"),
 		...(member.model === undefined ? [] : [member.model.model]),
 	];
 	return (
-		<div className={styles.row} data-swarm-member={member.name}>
-			<div className={styles.line}>
-				<Text>
-					<strong>{member.name}</strong> <span className={styles.faded}>{words.join(" · ")}</span>
-				</Text>
-				{side === undefined || row === undefined || !member.started ? null : (
-					<Button
-						aria-label={t("open", member.name)}
-						density="compact"
-						hierarchy="tertiary"
-						onClick={() => side.open(SubagentPane, row.conversation)}
-					>
-						{t("open", member.name)}
-					</Button>
-				)}
-			</div>
+		<Row shown={shown} words={words}>
 			<details open={!member.started}>
 				<summary>{t("brief")}</summary>
 				<Text className={styles.text}>{member.brief}</Text>
 			</details>
-		</div>
+		</Row>
 	);
 }
 
@@ -268,7 +405,7 @@ function TaskRow({ task }: { readonly task: Task }) {
 		...(task.after === undefined || task.after.length === 0 ? [] : [t("after", task.after.join(", "))]),
 	];
 	return (
-		<div className={styles.row} data-swarm-task={task.id}>
+		<div className={styles.task} data-swarm-task={task.id}>
 			<Text>
 				<strong>{task.id}</strong> {task.title}
 			</Text>

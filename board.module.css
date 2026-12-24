@@ -1,10 +1,135 @@
 .board {
+	container-type: inline-size;
 	padding: var(--semantic-dimension-space-padding-medium);
 	overflow-wrap: anywhere;
 }
 
+.head {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 1;
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block-end: var(--semantic-dimension-space-padding-medium);
+	background: var(--semantic-color-background-canvas);
+}
+
+.panel > details {
+	margin-block-end: var(--semantic-dimension-space-gap-small);
+}
+
+.panel {
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+}
+
+.row {
+	display: grid;
+	grid-template-columns: 4rem minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block: var(--semantic-dimension-space-padding-small);
+}
+
+.task {
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+}
+
+.portrait {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	font-size: 0.75rem;
+	line-height: 1.3;
+	text-align: center;
+}
+
+.bee {
+	display: block;
+	inline-size: 40px;
+	overflow: visible;
+}
+
+.large {
+	inline-size: 80px;
+}
+
+@container (inline-size < 30rem) {
+	.large {
+		inline-size: 40px;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.working {
+		animation: hover 1.2s steps(2, jump-none) infinite alternate;
+	}
+}
+
+@keyframes hover {
+	to {
+		translate: 0 -2px;
+	}
+}
+
+.opener {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.opener:hover strong {
+	text-decoration: underline;
+}
+
+.opener:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+	outline-offset: 2px;
+}
+
+.graph {
+	position: relative;
+	max-inline-size: 36rem;
+	margin-inline: auto;
+}
+
+.graph svg[viewBox] {
+	fill: var(--semantic-color-icon-secondary);
+}
+
+.graph path[marker-end] {
+	stroke: var(--semantic-color-icon-secondary);
+}
+
+.graph text {
+	fill: var(--semantic-color-text-primary);
+	stroke: var(--semantic-color-background-canvas);
+	stroke-width: 4;
+	paint-order: stroke;
+	font-size: 13px;
+	dominant-baseline: middle;
+	text-anchor: middle;
+}
+
+.node {
+	position: absolute;
+	translate: -50% -50%;
+}
+
+.list {
+	padding-inline-start: 1.25rem;
+}
+
 .text {
 	white-space: pre-wrap;
+}
+
+.folded {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
 }
 
 .faded {
@@ -28,6 +153,7 @@
 }
 
 .line {
+	row-gap: 0;
 	justify-content: space-between;
 }
 

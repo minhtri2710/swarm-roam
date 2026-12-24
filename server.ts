@@ -1,16 +1,22 @@
 import { type Ctx, defineFacet, invalid, type PiRoamPrincipal, sessionOf } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { COORDINATOR, MAX_NOTES, SwarmKind, SwarmState } from "./contract.ts";
+import { COORDINATOR, SwarmKind, SwarmState, type SwarmStateV1 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { swarmPlugin } from "./plugin.ts";
 import { EMPTY, revise, unfinished } from "./src/plan.ts";
+import { checkText, migrated, named, post } from "./src/posts.ts";
 import { approvedText, stoppedText } from "./src/prompts.ts";
 import { applyItems, type JudgedTask, judge } from "./src/tasks.ts";
 
 type Call = Ctx<PiRoamPrincipal>;
 
-const State = swarmPlugin.thingValue(SwarmKind, "state", { version: 1, schema: SwarmState, empty: EMPTY });
+const State = swarmPlugin.thingValue(SwarmKind, "state", {
+	version: 2,
+	schema: SwarmState,
+	empty: EMPTY,
+	migrate: (old) => migrated(old as SwarmStateV1),
+});
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -26,6 +32,9 @@ function ruled<T>(rule: () => T): T {
 export default defineFacet((host) => {
 	thingServer(host, SwarmKind, {
 		values: [State],
+		accepts: {
+			1: { state: { swarm: (now) => ({ ...now, notes: now.notes.map(({ by, at, text }) => ({ by, at, text })) }) } },
+		},
 		making: async ({ thing, input }, ctx) => {
 			const state = copy(EMPTY);
 			ruled(() => revise(state, input));
@@ -111,6 +120,10 @@ export default defineFacet((host) => {
 					await change(ctx, (now) => {
 						if (!now.approved) throw new Error("A person must approve the plan first");
 						if (base !== undefined) now.base = base;
+						// A repeated start sends members that started before: they have their brief.
+						for (const { name, brief, started } of now.members)
+							if (!started && members.some((member) => member.name === name))
+								post(now, COORDINATOR, [name], brief);
 						now.members = now.members.map((member) => members.find(({ name }) => name === member.name) ?? member);
 					});
 					return null;
@@ -129,14 +142,22 @@ export default defineFacet((host) => {
 					}),
 				note: async ({ text, by }, ctx) => {
 					await change(ctx, (now) => {
-						now.notes = [...now.notes, { by, at: Date.now(), text }].slice(-MAX_NOTES);
+						post(now, by, named(now.members, text), text);
 					});
 					return null;
 				},
 				judge: async ({ task, verdict, since, head, failedParts }, ctx) => {
 					const judged = await change(ctx, (now): JudgedTask => {
-						if (now.integration !== undefined && now.integration.sha === verdict.sha && head === verdict.sha)
-							now.integration.verdict = verdict;
+						const merged =
+							now.integration !== undefined && now.integration.sha === verdict.sha && head === verdict.sha;
+						if (merged) now.integration!.verdict = verdict;
+						const owner = now.tasks.find(({ id }) => id === task)?.owner ?? COORDINATOR;
+						post(
+							now,
+							verdict.by,
+							[owner],
+							checkText(task ?? (merged ? "the merged commit" : "a commit"), verdict),
+						);
 						if (task === undefined) return {};
 						const atHead = head === undefined || head === verdict.sha;
 						return judge(now.tasks, task, verdict, { since, atHead, failedParts }, Date.now());
@@ -148,7 +169,10 @@ export default defineFacet((host) => {
 				},
 				integrated: async (integration, ctx) => {
 					await change(ctx, (now) => {
-						const verdict = now.integration?.sha === integration.sha ? now.integration.verdict : undefined;
+						const known = now.integration?.sha === integration.sha;
+						const verdict = known ? now.integration?.verdict : undefined;
+						if (!known)
+							post(now, COORDINATOR, [], `Merged into ${integration.branch} at ${integration.sha.slice(0, 7)}`);
 						now.integration = { ...integration, ...(verdict === undefined ? {} : { verdict }) };
 					});
 					return null;
@@ -172,6 +196,7 @@ export default defineFacet((host) => {
 						const why = unfinished(now);
 						if (why !== undefined) throw new Error(why);
 						now.finished = summary;
+						post(now, COORDINATOR, [], `Finished: ${summary}`);
 					});
 					return null;
 				},

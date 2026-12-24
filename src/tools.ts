@@ -207,7 +207,8 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 		defineTool({
 			name: "note",
 			description:
-				"Leaves a note on the board for every member and the person. It wakes nobody: use a subagent send for that.",
+				"Posts a note on the board for every member and the person. Name whom it is for with @: @ann, @coordinator. " +
+				"It wakes nobody: use a subagent send for that. Starts, checks, merges and the finish are posted by themselves.",
 			parameters: obj({ swarm: Swarm, text: str({ min: 1, max: 4_000 }) }),
 			structuredOutputSchema: obj({ noted: bool() }),
 			execute: async ({ swarm, text }, api, context) => {

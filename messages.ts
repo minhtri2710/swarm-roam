@@ -1,4 +1,8 @@
+import { formatTime } from "@earendil-works/pi-roam/v1";
 import { swarmPlugin } from "./plugin.ts";
+
+const CLOCK: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+const WHEN: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
 export const messages = swarmPlugin.messages({
 	en: {
@@ -18,7 +22,9 @@ export const messages = swarmPlugin.messages({
 		cancel: "Cancel",
 		stop: "Stop members",
 		remove: (name: string) => `Remove ${name}`,
+		board: "Board",
 		members: "Members",
+		graph: "Graph",
 		verifier: "verifier",
 		ownBranch: "own branch",
 		sharedFolder: "shared folder",
@@ -31,8 +37,8 @@ export const messages = swarmPlugin.messages({
 		stateIdle: "idle",
 		stateFailed: "failed",
 		stateStopped: "stopped",
-		tasks: "Tasks",
-		noTasks: "No tasks yet.",
+		stateApproval: "needs approval",
+		tasksDone: (done: number, all: number) => `Tasks: ${done} of ${all} done`,
 		statusOpen: "open",
 		statusWorking: "in progress",
 		statusBlocked: "blocked",
@@ -42,8 +48,15 @@ export const messages = swarmPlugin.messages({
 		passed: (sha: string, by: string) => `Passed at ${sha} (${by})`,
 		failed: (sha: string, by: string) => `Failed at ${sha} (${by})`,
 		details: "What failed",
-		merged: "Merged result",
+		merged: (branch: string) => `Merged result: ${branch}`,
 		unchecked: (sha: string) => `Not checked yet at ${sha}`,
-		notes: "Notes",
+		noPosts: "No posts yet.",
+		clock: (at: number) => formatTime(at, CLOCK),
+		when: (at: number) => formatTime(at, WHEN),
+		more: "Show all",
+		less: "Show less",
+		posts: (from: string, to: string, count: number) =>
+			`@${from} → @${to}: ${count} ${count === 1 ? "post" : "posts"}`,
+		noLines: "Nobody has posted to anyone yet.",
 	},
 });

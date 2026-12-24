@@ -11,8 +11,13 @@ subagents.
 1. Ask the session's agent for a swarm: "Plan a swarm that ports the parser and its docs."
 2. It makes the plan and opens the board. Read it, press **Edit plan** to change the goal, briefs or members, then
    **Approve and start**. No member starts before that.
-3. Watch the board: members, tasks with their last check, the merged result, notes. **Open** shows a member's own
-   conversation. **Stop members** stops them and takes the approval back.
+3. Watch the board. Each member is a bee, coloured by what it does now: gold works, brown dozes, orange waits for your
+   approval, red failed, gray is stopped. The coordinator wears a crown. Click a bee or its name to open its conversation.
+   - **Board**: the tasks with their last check, the merged result, and the posts, oldest first.
+   - **Members**: who they are, and their briefs.
+   - **Graph**: who posted to whom.
+
+   **Stop members** stops them and takes the approval back.
 4. At the end the agent names the branch with the result, `swarm/<id>/integration`. Merging it into yours is up to you.
 
 ## The rules
@@ -35,14 +40,17 @@ subagents.
   not among a subagent's tools), or when a plugin blocks the command, the check is refused and nothing is recorded.
 - A plugin that judges `bash` commands sees `cd '<checkout>' || exit` on the line before the check's command.
 - "The verifier edits nothing" and "only the verifier judges" are instructions, not locks.
-- At most 16 members and 200 tasks. The board keeps the last 200 notes.
+- At most 16 members and 200 tasks. The board keeps the last 200 posts, and the graph counts those.
+- A post wakes nobody. Starts, checks, merges and the finish are posted by the plugin itself; members add notes, for
+  those they name with @.
+- A member that waits for you to allow a tool call shows as working: Pi Roam does not tell the board about it.
 - On the board you can change or remove members; to add one or choose a model, ask the agent.
 
 ## Different from pi-swarm
 
-- No terminal panes, bee sprites, mention diagram or worker processes of its own: Pi Roam has subagents, their
-  conversations and their models.
-- Messages between members go through the subagent tools; the board only holds notes.
+- No terminal panes or worker processes of its own: Pi Roam has subagents, their conversations and their models.
+- Messages between members go through the subagent tools; a post on the board is only a record.
+- No blue bee for a paused quota, and no search or filter of the posts.
 - No forced cleanup and no `review` status: a task waits for its check instead.
 
 ## Develop
