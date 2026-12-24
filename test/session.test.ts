@@ -1,0 +1,297 @@
+// The main flow in a real session worker on a real server, with the built-in subagents and the fake model: plan,
+// approval by a person, start, work, merge, check, finish, cleanup, across a restart.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type FolderPath,
+	type PiRoamPrincipal,
+	until,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	builtInPlugin,
+	owner,
+	TEST_MODEL_PROVIDER,
+	type TestHarness,
+	type TestServer,
+	testHarness,
+	testServer,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import { type CodingToolsId, CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
+import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-roam/v1/worker";
+import { type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
+
+type Decide = NonNullable<ReturnType<typeof decideOf>>;
+type Call = Ctx<PiRoamPrincipal>;
+const decideOf = (ref: SwarmRef) => withTicks(ref, "decide");
+type SwarmRef = Awaited<ReturnType<typeof refOf>>;
+const refOf = (ctx: Call, workspace: WorkspaceId, thing: SwarmId) => ctx.get(SwarmKind.contract, { workspace, thing });
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const T = "tools.beowulf__swarm__swarm__";
+
+let server: TestServer;
+let h: TestHarness;
+let dir: string;
+let gate: string;
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+before(async () => {
+	dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-session-")));
+	git(dir, "init", "-b", "main");
+	git(dir, "config", "user.name", "T");
+	git(dir, "config", "user.email", "t@example.com");
+	writeFileSync(join(dir, "a.txt"), "one\n");
+	git(dir, "add", ".");
+	git(dir, "commit", "-m", "first");
+	gate = realpathSync(mkdtempSync(join(tmpdir(), "swarm-gate-")));
+	copyFileSync(join(ROOT, "test", "bash-gate.worker.ts"), join(gate, "worker.ts"));
+	const manifest = {
+		name: "beowulf.test-bash-gate",
+		version: "1.0.0",
+		title: "Gate",
+		description: "A gate.",
+		icon: "lock",
+	};
+	writeFileSync(join(gate, "plugin.json"), JSON.stringify(manifest));
+	server = await testServer({ plugins: [ROOT, gate, TEST_MODEL_PROVIDER] }, context);
+	const machine = await server.host.root(async (ctx) => {
+		const { thing } = await ctx.get(OneThing, { kind: ThisDevice.name });
+		return (await until(thing, (id) => id !== "", within("This device", ctx))) as MachineId;
+	}, context);
+	h = await testHarness(
+		server,
+		{
+			plugins: [ROOT, gate, ...["environments", "subagents", "tools"].map(builtInPlugin)],
+			settings: "agent thing",
+			location: { machine, folder: dir as FolderPath },
+		},
+		context,
+	);
+	h.respond(Array.from({ length: 300 }, () => answer) as never);
+});
+after(async () => {
+	await h?.close(context);
+	await server?.close(context);
+	for (const made of [dir, gate]) if (made) rmSync(made, { recursive: true, force: true });
+});
+
+type Script = { code: string; done: (result: { text: string; isError: boolean }) => void };
+const waiting = new Map<string, Script[]>();
+const running = new Map<string, Script>();
+
+/** The fake model of every agent: runs the next script queued for it, else ends its turn. */
+function answer({ messages }: { messages: readonly Message[] }) {
+	const first = JSON.stringify(messages.find(({ role }) => role === "user"));
+	const agent = /You are (\w+), a member of swarm/.exec(first)?.[1] ?? "main";
+	const last = messages.findLast(({ role }) => role === "toolResult");
+	const script = running.get(agent);
+	if (script !== undefined && last?.role === "toolResult") {
+		running.delete(agent);
+		const text = last.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		script.done({ text, isError: last.isError });
+	}
+	const next = waiting.get(agent)?.shift();
+	if (next === undefined) return fauxAssistantMessage("done");
+	running.set(agent, next);
+	return fauxAssistantMessage([fauxToolCall("codemode", { code: next.code })], { stopReason: "toolUse" });
+}
+
+/** Queues `code` as `agent`'s next script; its value once it ran. */
+async function queued<A>(agent: string, code: string): Promise<A> {
+	const { text, isError } = await new Promise<Parameters<Script["done"]>[0]>((done) => {
+		waiting.set(agent, [...(waiting.get(agent) ?? []), { code, done }]);
+	});
+	assert.equal(isError, false, text);
+	const at = text.search(/[[{]/);
+	return (at < 0 ? undefined : JSON.parse(text.slice(at))) as A;
+}
+async function main<A>(code: string): Promise<A> {
+	const result = queued<A>("main", code);
+	await h.ask("go", context);
+	return result;
+}
+const refused = async (code: string) =>
+	(await main<{ error: string }>(`try { ${code} } catch (error) { return { error: String(error) } }`)).error;
+
+const asOwner = async (swarm: SwarmId, act: (decide: Decide, now: SwarmState, ctx: Call) => Promise<unknown>) => {
+	const link = await server.client(await owner(server, context), context);
+	await link.root(async (ctx) => {
+		const ref = await refOf(ctx, h.workspace, swarm);
+		await act(decideOf(ref)!, withTicks(ref, "read")!.swarm.value, ctx);
+	}, context);
+};
+const read = (swarm: SwarmId) => main<SwarmState>(`return await ${T}read({ swarm: "${swarm}" })`);
+const START = (swarm: SwarmId) => `const { spawns } = await ${T}start({ swarm: "${swarm}" });
+for (const spawn of spawns) await tools.pi__subagents__tools__spawn(spawn);
+return spawns;`;
+
+let swarm: SwarmId;
+
+it("plans, and starts nobody before a person approved", async () => {
+	const members = [
+		{ name: "ann", brief: "Write ann.txt", worktree: true },
+		{ name: "vera", brief: "Check ann.txt", verifier: true },
+	];
+	({ swarm } = await main<{ swarm: SwarmId }>(
+		`const made = await ${T}plan(${JSON.stringify({ goal: "A file by ann", members })});
+await ${T}tasks({ swarm: made.swarm, items: [{ id: "file", title: "Write ann.txt", owner: "ann" }] });
+return made;`,
+	));
+	assert.match(await refused(START(swarm)), /approve/);
+	assert.match(h.sections().get("swarm") ?? "", /You coordinate the swarm/);
+	assert.equal(existsSync(join(dir, ".pi")), false);
+	await assert.rejects(
+		asOwner(swarm, (decide, { revision }, ctx) => decide.approve({ revision: revision + 1 }, ctx)),
+		/changed/,
+	);
+	await asOwner(swarm, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	assert.equal((await read(swarm)).approved, true);
+});
+
+it("starts the members as subagents, each in its worktree, once", async () => {
+	const work = queued<{ output: string }>(
+		"ann",
+		`const ran = await tools.bash({ command: "pwd; echo hi > ann.txt; git add .; git commit -qm ann; git branch --show-current" });
+await ${T}tasks({ swarm: "${swarm}", items: [{ id: "file", status: "done" }] });
+return ran;`,
+	);
+	const spawns = await main<{ name: string }[]>(START(swarm));
+	assert.deepEqual(
+		spawns.map(({ name }) => name),
+		["ann", "vera"],
+	);
+	const { output } = await work;
+	const [folder, branch] = output.trim().split("\n");
+	assert.match(folder!, new RegExp(`^${dir}/\\.pi/worktrees/swarm-\\w+/ann$`));
+	assert.match(branch!, /^swarm\/\w+\/ann$/);
+	assert.equal(existsSync(join(dir, "ann.txt")), false);
+	assert.deepEqual(await main(START(swarm)), []);
+});
+
+it("keeps everything across a restart of the worker", async () => {
+	await h.restart(context);
+	const now = await read(swarm);
+	assert.equal(now.approved, true);
+	assert.equal(now.tasks[0]!.status, "done");
+	assert.ok(now.members[0]!.branch);
+	assert.deepEqual(await main(START(swarm)), []);
+});
+
+it("merges, takes the verifier's check, and refuses to finish without it", async () => {
+	const merged = await main<{ commit: string; branch: string }>(`return await ${T}integrate({ swarm: "${swarm}" })`);
+	assert.match(await refused(`await ${T}finish({ swarm: "${swarm}", summary: "x" })`), /no passed check/);
+	const checked = queued<{ results: { result: { pass: boolean; exitCode?: number } }[] }>(
+		"vera",
+		`const results = [];
+for (const command of ["exit 4", "grep hi ann.txt"])
+	results.push(await ${T}check({ swarm: "${swarm}", task: "file", verdict: "pass", summary: "read it", commands: [command] }));
+return { results };`,
+	);
+	await main('await tools.pi__subagents__tools__send({ to: "vera", message: "Check the merged commit" });');
+	const { results } = await checked;
+	assert.deepEqual(
+		results.map(({ result }) => [result.pass, result.exitCode]),
+		[
+			[false, 4],
+			[true, undefined],
+		],
+	);
+	const now = await read(swarm);
+	assert.deepEqual([now.tasks[0]!.verdict!.sha, now.tasks[0]!.verdict!.by], [merged.commit, "vera"]);
+	assert.equal(now.integration!.verdict!.pass, true);
+	assert.equal(git(dir, "show", `${merged.branch}:ann.txt`), "hi");
+});
+
+const CHECK = (command: string) =>
+	`await ${T}check({ swarm: "${swarm}", task: "file", verdict: "pass", summary: "read it", commands: ["${command}"] })`;
+const checks = async () => {
+	const { tasks, integration } = await read(swarm);
+	return { tasks, integration };
+};
+
+it("records nothing when a plugin blocks bash", async () => {
+	const before = await checks();
+	assert.match(await refused(CHECK("exit 4 # gated")), /Nothing was recorded.*the test gate says no/);
+	assert.deepEqual(await checks(), before);
+	assert.doesNotMatch(git(dir, "worktree", "list"), /_check-/);
+});
+
+it("records nothing for a subagent without bash", async () => {
+	const before = await checks();
+	const { text } = await main<{ text: string }>(
+		`return await tools.pi__subagents__tools__spawn({ name: "nobash", task: "You are nobash, a member of swarm", tools: ["codemode", "beowulf__swarm__swarm"], wait: true });`,
+	);
+	assert.equal(text, "done");
+	const tried = queued<{ bash: boolean; error: string }>(
+		"nobash",
+		`try { ${CHECK("exit 4")} } catch (error) { return { bash: "bash" in tools, error: String(error) } }`,
+	);
+	await main('await tools.pi__subagents__tools__send({ to: "nobash", message: "Check" });');
+	const { bash, error } = await tried;
+	assert.equal(bash, false);
+	assert.match(error, /Nothing was recorded.*bash is not available/);
+	assert.deepEqual(await checks(), before);
+});
+
+it("records nothing where bash is switched off", async () => {
+	const before = await checks();
+	const turn = (on: boolean) =>
+		server.host.root(async (ctx) => {
+			const { thing } = await ctx.get(OneThing, { kind: CodingToolsKind.name });
+			const id = (await until(thing, (now) => now !== "", within("the coding tools", ctx))) as CodingToolsId;
+			const workspace = await (await ctx.get(Things, {})).pi({}, ctx);
+			const link = await server.client(await owner(server, context), context);
+			await link.root(async (own) => {
+				const ref = await own.get(CodingToolsKind.contract, { workspace, thing: id });
+				await withTicks(ref, "edit")!.switchTool({ tool: "bash", on }, own);
+			}, context);
+		}, context);
+	await turn(false);
+	try {
+		assert.match(await refused(CHECK("exit 4")), /Nothing was recorded.*bash/);
+	} finally {
+		await turn(true);
+	}
+	assert.deepEqual(await checks(), before);
+});
+
+it("lets a member set only its own tasks", async () => {
+	const tried = queued<{ error: string }>(
+		"vera",
+		`try { await ${T}tasks({ swarm: "${swarm}", items: [{ id: "file", status: "open" }] }) } catch (error) { return { error: String(error) } }`,
+	);
+	await main('await tools.pi__subagents__tools__send({ to: "vera", message: "Try" });');
+	assert.match((await tried).error, /your own tasks/);
+});
+
+it("takes the approval back on a stop", async () => {
+	await asOwner(swarm, (decide, _now, ctx) => decide.stop({ conversations: [] }, ctx));
+	assert.equal((await read(swarm)).approved, false);
+});
+
+it("finishes, cleans up, and the coordinator's section goes", async () => {
+	const { removed, kept } = await main<{ removed: string[]; kept: string[] }>(
+		`await ${T}finish({ swarm: "${swarm}", summary: "ann.txt is there" });
+return await ${T}cleanup({ swarm: "${swarm}" });`,
+	);
+	assert.deepEqual(kept, []);
+	assert.equal(removed.length, 3);
+	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
+	assert.match(git(dir, "branch", "--list", "swarm/*"), /^swarm\/\w+\/integration$/);
+	await main("return []");
+	assert.equal(h.sections().get("swarm"), undefined);
+	assert.deepEqual(h.errors, []);
+});

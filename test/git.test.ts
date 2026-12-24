@@ -1,0 +1,123 @@
+// The git parts on real repositories in temporary folders.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, beforeEach, it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
+import { Repo } from "../src/git.ts";
+import type { Shell } from "../src/shell.ts";
+
+const dirs: string[] = [];
+let dir: string;
+let repo: Repo;
+let base: string;
+
+const git = (cwd: string, ...args: string[]) =>
+	execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {
+		cwd,
+		encoding: "utf8",
+		stdio: "pipe",
+	}).trim();
+const commit = (cwd: string, file: string, text: string) => {
+	writeFileSync(join(cwd, file), text);
+	git(cwd, "add", file);
+	git(cwd, "commit", "-m", file);
+	return git(cwd, "rev-parse", "HEAD");
+};
+const at = (cwd: string) => Repo.at(new NodeExecutionEnv({ cwd }), context);
+
+beforeEach(async () => {
+	dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm git ")));
+	dirs.push(dir);
+	git(dir, "init", "-b", "main");
+	git(dir, "config", "user.name", "T");
+	git(dir, "config", "user.email", "t@example.com");
+	base = commit(dir, "a.txt", "one\n");
+	repo = await at(dir);
+});
+after(() => {
+	for (const made of dirs) rmSync(made, { recursive: true, force: true });
+});
+
+const shell: Shell = async (command, cwd) => {
+	const { status, stdout } = spawnSync("bash", ["-c", command], { cwd, encoding: "utf8" });
+	return { code: status, output: stdout };
+};
+const member = (name: string) => repo.worktree("s1", name, `swarm/s1/${name}`, base);
+
+it("makes a worktree git ignores, gives the same one again, and finds the main checkout from inside it", async () => {
+	const { path, created } = await member("ann");
+	assert.equal(path, join(dir, ".pi/worktrees/swarm-s1/ann"));
+	assert.equal(created, true);
+	assert.deepEqual(await member("ann"), { path, created: false });
+	assert.equal(git(dir, "status", "--porcelain"), "");
+	assert.equal((await at(path)).main, dir);
+	rmSync(path, { recursive: true });
+	assert.equal((await member("ann")).created, true);
+});
+
+it("leaves no branch behind when a worktree can't be made", async () => {
+	mkdirSync(join(dir, ".pi/worktrees/swarm-s1/ann"), { recursive: true });
+	await assert.rejects(member("ann"), /in the way/);
+	await assert.rejects(repo.worktree("s1", "bob", "swarm/s1/bob", "0".repeat(40)));
+	assert.equal(await repo.branch("swarm/s1/bob"), undefined);
+});
+
+it("merges members' branches beside the person's checkout, and none of them on a conflict", async () => {
+	const ann = (await member("ann")).path;
+	const bob = (await member("bob")).path;
+	commit(ann, "ann.txt", "ann");
+	commit(bob, "a.txt", "bob\n");
+	writeFileSync(join(dir, "a.txt"), "the person's own edit\n");
+	const sources = ["swarm/s1/ann", "swarm/s1/bob"];
+	const { path, sha } = await repo.integrate("s1", "swarm/s1/integration", base, sources);
+	assert.equal(readFileSync(join(path, "a.txt"), "utf8"), "bob\n");
+	assert.ok(existsSync(join(path, "ann.txt")));
+	assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "the person's own edit\n");
+	assert.equal(git(dir, "rev-parse", "main"), base);
+
+	commit(bob, "bob.txt", "fine");
+	commit(ann, "a.txt", "ann\n");
+	await assert.rejects(
+		repo.integrate("s1", "swarm/s1/integration", base, ["swarm/s1/bob", "swarm/s1/ann"]),
+		/swarm\/s1\/ann doesn't merge/,
+	);
+	assert.equal(await repo.branch("swarm/s1/integration"), sha);
+	assert.equal(await repo.uncommitted(path), false);
+});
+
+it("checks a commit in a clean checkout, stops at the first failure, and leaves nothing", async () => {
+	mkdirSync(join(dir, "node_modules"));
+	writeFileSync(join(dir, "node_modules/dep"), "dep");
+	writeFileSync(join(dir, "a.txt"), "not committed\n");
+	assert.equal(await repo.check("s1", base, ["grep one a.txt", "cat node_modules/dep"], shell), undefined);
+	assert.deepEqual(await repo.check("s1", base, ["echo no; exit 3", "touch never"], shell), {
+		command: "echo no; exit 3",
+		exitCode: 3,
+		output: "no",
+	});
+	assert.match((await repo.check("s1", base, ["echo two > a.txt"], shell))!.output, /changed the checkout/);
+	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
+});
+
+it("keeps worktrees with work in them and unmerged branches, and removes the rest", async () => {
+	const { path } = await member("ann");
+	writeFileSync(join(path, "new.txt"), "x");
+	assert.match((await repo.remove(path))!, /uncommitted/);
+	const sha = commit(path, "new.txt", "x");
+	assert.equal(await repo.deleteMerged("swarm/s1/ann", undefined), false);
+	git(path, "checkout", "--detach");
+	const lost = commit(path, "lost.txt", "x");
+	git(path, "checkout", "swarm/s1/ann");
+	assert.match((await repo.remove(path))!, new RegExp(lost.slice(0, 12)));
+	git(dir, "branch", "saved", lost);
+	assert.equal(await repo.remove(path), undefined);
+	assert.equal(existsSync(path), false);
+	assert.equal(await repo.deleteMerged("swarm/s1/ann", undefined), false);
+	await repo.integrate("s1", "swarm/s1/integration", base, ["swarm/s1/ann"]);
+	assert.equal(await repo.deleteMerged("swarm/s1/ann", "swarm/s1/integration"), true);
+	assert.equal(git(dir, "rev-parse", "swarm/s1/integration"), sha);
+});

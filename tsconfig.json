@@ -1,0 +1,13 @@
+{
+	"extends": "@earendil-works/pi-roam/tsconfig.plugin.json",
+	"compilerOptions": {
+		"paths": {
+			"react": ["./node_modules/@earendil-works/pi-roam/node_modules/@types/react/index.d.ts"],
+			"react/jsx-runtime": ["./node_modules/@earendil-works/pi-roam/node_modules/@types/react/jsx-runtime.d.ts"],
+			"@earendil-works/elanor-react": [
+				"./node_modules/@earendil-works/pi-roam/node_modules/@earendil-works/elanor-react/dist/index.d.ts"
+			]
+		}
+	},
+	"include": ["*.ts", "*.tsx", "test/**/*"]
+}

@@ -1,0 +1,38 @@
+.board {
+	padding: var(--semantic-dimension-space-padding-medium);
+	overflow-wrap: anywhere;
+}
+
+.text {
+	white-space: pre-wrap;
+}
+
+.faded {
+	color: var(--semantic-color-text-secondary);
+}
+
+.passed {
+	color: var(--semantic-color-text-positive);
+}
+
+.failed {
+	color: var(--semantic-color-text-negative);
+}
+
+.actions,
+.line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.line {
+	justify-content: space-between;
+}
+
+.output {
+	max-block-size: 20rem;
+	overflow: auto;
+	white-space: pre-wrap;
+}
