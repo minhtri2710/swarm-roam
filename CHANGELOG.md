@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- A check's command may be 2,000 characters long, up from 500.
+
 ## [0.2.0]
 
 - The board has pi-swarm's bees: one per member, coloured by what it does now, and a crowned coordinator.

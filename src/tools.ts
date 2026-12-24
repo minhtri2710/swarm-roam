@@ -263,7 +263,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 				commit: opt(described(str(), "A commit or branch; left out, the swarm's merged branch")),
 				verdict: described(oneOf("pass", "fail"), "Your judgement"),
 				summary: described(str({ min: 1, max: 2_000 }), "What you checked and found"),
-				commands: opt(arr(str({ min: 1, max: 500 }), { max: 8 })),
+				commands: opt(arr(str({ min: 1, max: 2_000 }), { max: 8 })),
 				failedParts: opt(
 					described(arr(str()), "With a fail of a task with parts: the faulty parts, sent back once"),
 				),
