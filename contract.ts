@@ -136,7 +136,7 @@ export const SwarmKindV1 = swarmPlugin.thing("swarm", {
 	methods: {
 		approve: method(obj({ revision: int() })),
 		edit: method(obj({ revision: int(), plan: Plan })),
-		/** Stops `conversations` (the members') and takes the approval back. */
+		/** Stops the members and takes the approval back. `conversations` is not read: the server knows the members'. */
 		stop: method(obj({ conversations: arr(ConversationKey, { max: MAX_MEMBERS }) })),
 		plan: method(Plan),
 		started: method(obj({ base: opt(str()), members: arr(Member, { max: MAX_MEMBERS }) })),

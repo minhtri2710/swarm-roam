@@ -292,8 +292,12 @@ try { await ${T}tasks({ swarm: "${swarm}", items: [{ id: "file", status: "open" 
 	assert.match((await tried).error, /your own tasks/);
 });
 
-it("takes the approval back on a stop", async () => {
-	await asOwner(swarm, (decide, _now, ctx) => decide.stop({ conversations: [] }, ctx));
+it("takes the approval back on a stop, also when a member can't be stopped", async () => {
+	// The server reaches a worker of its own here, which has no members: `e2e.test.ts` stops real ones.
+	await assert.rejects(
+		asOwner(swarm, (decide, _now, ctx) => decide.stop({ conversations: [] }, ctx)),
+		/no conversation/,
+	);
 	assert.equal((await read(swarm)).approved, false);
 });
 
@@ -320,6 +324,10 @@ return await ${T}cleanup({ swarm: "${swarm}" });`,
 	);
 	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
 	assert.match(git(dir, "branch", "--list", "swarm/*"), /^swarm\/\w+\/integration$/);
+	await assert.rejects(
+		asOwner(swarm, (decide, _now, ctx) => decide.stop({ conversations: [] }, ctx)),
+		/finished/,
+	);
 	await main("return []");
 	assert.equal(h.sections().get("swarm"), undefined);
 	assert.deepEqual(h.errors, []);

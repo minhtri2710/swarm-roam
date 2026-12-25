@@ -1,4 +1,6 @@
 import {
+	BACKGROUND_CONTEXT,
+	type Context,
 	type Ctx,
 	defineFacet,
 	idOf,
@@ -11,7 +13,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	COORDINATOR,
 	FIRST_SETTINGS,
@@ -83,7 +85,7 @@ export default defineFacet((host) => {
 				if (now.revision !== revision)
 					throw invalid("args", "The plan changed since it was read", { message: messages.message("changed") });
 			};
-			const control = <T>(ctx: Call, act: (root: Call) => Promise<T>) => runtime.value.host.root(act, ctx);
+			const control = <T>(ctx: Context, act: (root: Call) => Promise<T>) => runtime.value.host.root(act, ctx);
 			const tell = (id: string, text: string, ctx: Call) =>
 				control(ctx, async (root) =>
 					(await root.get(SessionControl, { session: sessionOf(workspace) })).send(
@@ -96,21 +98,22 @@ export default defineFacet((host) => {
 						root,
 					),
 				);
+			/** The things of `kind` here and from above, nearest last. */
+			const shown = async (kind: KindName, root: Call) => {
+				const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
+				return (await until(list, () => true, root)).rows.filter(({ hidden }) => !hidden);
+			};
 			/** Whether a plan needs no person: the setting in effect here says so, and no other swarm here waits for one. */
 			const startsAlone = (ctx: Call) =>
 				control(ctx, async (root) => {
-					const shown = async (kind: KindName) => {
-						const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
-						return (await until(list, () => true, root)).rows.filter(({ hidden }) => !hidden);
-					};
-					const settings = (await shown(SettingsKind.name)).at(-1);
+					const settings = (await shown(SettingsKind.name, root)).at(-1);
 					if (settings === undefined) return false;
 					const setting = await root.get(SettingsKind.contract, {
 						workspace,
 						thing: idOf(SettingsKind, settings)!,
 					});
 					if (!withTicks(setting, "read")?.settings.value.auto) return false;
-					for (const row of await shown(SwarmKind.name)) {
+					for (const row of await shown(SwarmKind.name, root)) {
 						if (row.thing === thing) continue;
 						const other = await root.get(SwarmKind.contract, { workspace, thing: idOf(SwarmKind, row)! });
 						const now = withTicks(other, "read")?.swarm.value;
@@ -145,17 +148,29 @@ export default defineFacet((host) => {
 					});
 					return null;
 				},
-				stop: async ({ conversations }, ctx) => {
-					const revision = await change(ctx, (now) => {
+				stop: async (_args, ctx) => {
+					const { revision, members } = await change(ctx, (now) => {
+						if (now.finished !== undefined) throw new Error("This swarm is finished");
 						now.approved = false;
 						now.revision += 1;
-						return now.revision;
+						return now;
 					});
-					// The coordinator first: a member's stop is reported to it, and it must know why.
-					await tell(`stopped:${revision}`, stoppedText(thing), ctx);
-					await control(ctx, async (root) => {
+					// Once the approval is gone the members stop, also when the person has left or the coordinator isn't reached.
+					await control(BACKGROUND_CONTEXT, async (root) => {
+						// The coordinator first: a member's stop is reported to it, and it must know why.
+						const told = await Promise.allSettled([tell(`stopped:${revision}`, stoppedText(thing), root)]);
 						const session = await root.get(SessionControl, { session: sessionOf(workspace) });
-						await Promise.all(conversations.map((conversation) => session.stop({ conversation }, root)));
+						const agent = idOf(AgentKind, (await shown(AgentKind.name, root)).at(-1)!)!;
+						const { subagents } = withTicks(
+							await root.get(AgentKind.contract, { workspace, thing: agent }),
+							"read",
+						)!;
+						const stopped = await Promise.allSettled(
+							(await until(subagents, () => true, root)).rows
+								.filter(({ name }) => members.some((member) => member.started && member.name === name))
+								.map(({ conversation }) => session.stop({ conversation }, root)),
+						);
+						for (const each of [...told, ...stopped]) if (each.status === "rejected") throw each.reason;
 					});
 					return null;
 				},

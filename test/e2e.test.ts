@@ -1,7 +1,11 @@
 // A person's buttons with a real session worker process: approving wakes the coordinator, which starts the members;
 // stopping tells it so and stops them.
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
 	type Ctx,
@@ -13,6 +17,7 @@ import {
 	ThingsList,
 	until,
 	uuidv7,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -30,7 +35,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView } from "@earendil-works/pi-roam/v1/web";
-import { SwarmKind } from "../contract.ts";
+import { type Plan, SwarmKind } from "../contract.ts";
 
 type Row = { name: string; conversation: ConversationKey };
 type Call = Ctx<PiRoamPrincipal>;
@@ -48,35 +53,43 @@ let t: TestServer;
 let owner: PagePerson;
 let session: SessionId;
 
+let dir: string;
+
 before(async () => {
+	dir = mkdtempSync(join(tmpdir(), "swarm-e2e-"));
 	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
 	owner = await machineOwner(t, context);
+});
+after(async () => {
+	await t?.close(context);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+const piOf = () => t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+const modelOf = async (script: string[]) => {
+	const provider = await testModelProvider(t, { workspace: await piOf(), by: owner, script }, context);
+	return { provider, model: ids.model("faux-1"), thinking: "off" } as const;
+};
+
+/** A session whose agent plans `plan`, and once approved starts its members, then runs `more`. */
+async function planning(plan: Plan, more = ""): Promise<SessionId> {
 	const by = { kind: "person", person: owner.person } as const;
-	const pi = await t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-	const provider = await testModelProvider(
-		t,
-		{
-			workspace: pi,
-			by: owner,
-			script: [
-				callAnswer("codemode", { code: `store("swarm", (await ${T}plan(${JSON.stringify(PLAN)})).swarm);` }),
-				"Planned.",
-				callAnswer("codemode", {
-					code: `const { spawns } = await ${T}start({ swarm: load("swarm") });
-for (const spawn of spawns) await tools.pi__subagents__tools__spawn(spawn);`,
-				}),
-				"Done.",
-			],
-		},
-		context,
-	);
-	session = await t.host.root(async (ctx) => {
-		const model = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
+	const model = await modelOf([
+		callAnswer("codemode", { code: `store("swarm", (await ${T}plan(${JSON.stringify(plan)})).swarm);` }),
+		"Planned.",
+		callAnswer("codemode", {
+			code: `const { spawns } = await ${T}start({ swarm: load("swarm") });
+for (const spawn of spawns) await tools.pi__subagents__tools__spawn(spawn);
+${more}`,
+		}),
+		"Done.",
+	]);
+	const pi = await piOf();
+	return t.host.root(async (ctx) => {
 		const args = { workspace: pi, name: "Swarm", input: { model }, by };
 		return sessionOf((await makeWorkspace(await ctx.get(Things, {}), SessionWorkspace, args, ctx)).workspace);
 	}, context);
-});
-after(() => t?.close(context));
+}
 
 async function asOwner<A>(act: (ctx: Call) => Promise<A>): Promise<A> {
 	return (await t.client(owner, context)).root(act, context);
@@ -108,6 +121,7 @@ async function swarmOf(ctx: Call) {
 }
 
 it("starts the members once a person approves, and tells the coordinator of a stop", async () => {
+	session = await planning(PLAN);
 	await asOwner(async (ctx) => {
 		await withTicks(await mainOf(ctx), "send")!.submit(
 			{ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() },
@@ -132,4 +146,43 @@ it("starts the members once a person approves, and tells the coordinator of a st
 		await until(swarm, ({ approved }) => !approved, within("the approval taken back", ctx));
 	});
 	assert.deepEqual(t.errors, []);
+});
+
+it("stops the members and nobody else, whomever the caller names, also when they leave meanwhile", async () => {
+	const log = join(dir, "log");
+	const logged = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").sort() : []);
+	const working = (name: string) =>
+		modelOf([
+			callAnswer("codemode", {
+				code: `await tools.bash({ command: "echo ${name} >> '${log}'; sleep 5; echo ${name} ended >> '${log}'" });`,
+			}),
+			"Done.",
+		]);
+	const guest = { name: "guest", task: "Help", model: await working("guest") };
+	session = await planning(
+		{ goal: "Check", members: [{ name: "vera", brief: "Check", verifier: true, model: await working("vera") }] },
+		`await tools.pi__subagents__tools__spawn(${JSON.stringify(guest)});`,
+	);
+	await asOwner(async (ctx) => {
+		await withTicks(await mainOf(ctx), "send")!.submit(
+			{ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() },
+			ctx,
+		);
+		await told("Planned.", ctx);
+		const ref = await swarmOf(ctx);
+		const { swarm } = withTicks(ref, "read")!;
+		const decide = withTicks(ref, "decide")!;
+		await decide.approve({ revision: swarm.value.revision }, ctx);
+		for (let i = 0; i < 100 && logged().length < 2; i++) await sleep(100);
+		assert.deepEqual(logged(), ["guest", "vera"]);
+		const { subagents } = await agentOf(ctx);
+		const { rows } = await until(subagents, (now) => now.rows.length === 2, within("the subagents", ctx));
+		const conversations = rows.flatMap((row) => (row.name === "guest" ? [row.conversation] : []));
+		const caller = withCancel(ctx);
+		void until(swarm, ({ approved }) => !approved, ctx).then(() => caller.cancel(new Error("left")));
+		await Promise.allSettled([decide.stop({ conversations }, caller.context)]);
+		for (let i = 0; i < 80 && !logged().includes("guest ended"); i++) await sleep(100);
+		await sleep(500);
+		assert.deepEqual(logged(), ["guest", "guest ended", "vera"]);
+	});
 });

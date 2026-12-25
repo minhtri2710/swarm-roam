@@ -4,6 +4,8 @@
 
 - The server itself checks **Start swarms without approval**, and that no other swarm waits, before a plan is approved
   without a person. It had relied on the session's worker for that.
+- **Stop members** stops the swarm's members and nobody else, whatever the caller names, also when the page is closed
+  meanwhile or the coordinator can't be told. A finished swarm can't be stopped.
 
 ## [0.3.0]
 
