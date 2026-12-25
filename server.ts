@@ -12,6 +12,7 @@ import {
 	ThingsList,
 	until,
 	uuidv7,
+	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
@@ -48,6 +49,8 @@ const SettingsValue = swarmPlugin.thingValue(SettingsKind, "choices", {
 	empty: FIRST_SETTINGS,
 });
 
+const ALONE = "Approved without a person, as the settings say";
+
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 /** What the swarm's rules refuse, as the refusal of a call. */
@@ -59,6 +62,27 @@ function ruled<T>(rule: () => T): T {
 	}
 }
 
+/** The things of `kind` in `workspace` and from above, nearest last. */
+async function shown(workspace: WorkspaceId, kind: KindName, root: Call) {
+	const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
+	return (await until(list, () => true, root)).rows.filter(({ hidden }) => !hidden);
+}
+
+/** Whether a plan needs no person: the setting in effect says so, and no other swarm than `thing` waits for one. */
+async function startsAlone(workspace: WorkspaceId, thing: SwarmId, root: Call): Promise<boolean> {
+	const settings = (await shown(workspace, SettingsKind.name, root)).at(-1);
+	if (settings === undefined) return false;
+	const setting = await root.get(SettingsKind.contract, { workspace, thing: idOf(SettingsKind, settings)! });
+	if (!withTicks(setting, "read")?.settings.value.auto) return false;
+	for (const row of await shown(workspace, SwarmKind.name, root)) {
+		if (row.thing === thing) continue;
+		const other = await root.get(SwarmKind.contract, { workspace, thing: idOf(SwarmKind, row)! });
+		const now = withTicks(other, "read")?.swarm.value;
+		if (now === undefined || (!now.approved && now.finished === undefined)) return false;
+	}
+	return true;
+}
+
 export default defineFacet((host) => {
 	/** The swarms whose coordinator started members on the approval they have. */
 	const startedOn = new Set<SwarmId>();
@@ -67,9 +91,14 @@ export default defineFacet((host) => {
 		accepts: {
 			1: { state: { swarm: (now) => ({ ...now, notes: now.notes.map(({ by, at, text }) => ({ by, at, text })) }) } },
 		},
-		making: async ({ thing, input }, ctx) => {
+		making: async ({ thing, workspace, input }, ctx) => {
 			const state = copy(EMPTY);
 			ruled(() => revise(state, input));
+			// Decided before it is there: of plans made together, none sees another that seems to wait.
+			if (await startsAlone(workspace, thing, ctx)) {
+				state.approved = true;
+				post(state, COORDINATOR, [], ALONE);
+			}
 			await State.start(thing, copy(state), ctx);
 		},
 		implement: ({ thing, workspace, self }) => {
@@ -106,29 +135,6 @@ export default defineFacet((host) => {
 						root,
 					),
 				);
-			/** The things of `kind` here and from above, nearest last. */
-			const shown = async (kind: KindName, root: Call) => {
-				const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
-				return (await until(list, () => true, root)).rows.filter(({ hidden }) => !hidden);
-			};
-			/** Whether a plan needs no person: the setting in effect here says so, and no other swarm here waits for one. */
-			const startsAlone = (ctx: Call) =>
-				control(ctx, async (root) => {
-					const settings = (await shown(SettingsKind.name, root)).at(-1);
-					if (settings === undefined) return false;
-					const setting = await root.get(SettingsKind.contract, {
-						workspace,
-						thing: idOf(SettingsKind, settings)!,
-					});
-					if (!withTicks(setting, "read")?.settings.value.auto) return false;
-					for (const row of await shown(SwarmKind.name, root)) {
-						if (row.thing === thing) continue;
-						const other = await root.get(SwarmKind.contract, { workspace, thing: idOf(SwarmKind, row)! });
-						const now = withTicks(other, "read")?.swarm.value;
-						if (now === undefined || (!now.approved && now.finished === undefined)) return false;
-					}
-					return true;
-				});
 
 			return {
 				swarm: () => state.value,
@@ -185,7 +191,7 @@ export default defineFacet((host) => {
 						// The coordinator first: a member's stop is reported to it, and it must know why.
 						const told = await Promise.allSettled([tell(`stopped:${revision}`, stoppedText(thing), root)]);
 						const session = await root.get(SessionControl, { session: sessionOf(workspace) });
-						const agent = idOf(AgentKind, (await shown(AgentKind.name, root)).at(-1)!)!;
+						const agent = idOf(AgentKind, (await shown(workspace, AgentKind.name, root)).at(-1)!)!;
 						const { subagents } = withTicks(
 							await root.get(AgentKind.contract, { workspace, thing: agent }),
 							"read",
@@ -204,10 +210,10 @@ export default defineFacet((host) => {
 					return null;
 				},
 				planAuto: async (plan, ctx) => {
-					const alone = await startsAlone(ctx);
+					const alone = await control(ctx, (root) => startsAlone(workspace, thing, root));
 					await change(ctx, (now) => {
 						(alone ? reviseAuto : revise)(now, plan);
-						if (now.approved) post(now, COORDINATOR, [], "Approved without a person, as the settings say");
+						if (now.approved) post(now, COORDINATOR, [], ALONE);
 					});
 					return null;
 				},

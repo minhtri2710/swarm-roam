@@ -117,11 +117,12 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 			structuredOutputSchema: obj({ swarm: str(), approved: bool() }),
 			execute: async ({ swarm, goal, members }, _api, context) => {
 				const plan: Static<typeof Plan> = { goal, members };
-				// Another swarm that waits for a person, a stopped one too, is not gone around with a new one.
-				const auto = approval.auto() && approval.waiting().every((other) => other === swarm);
 				const planned = async (id: SwarmId) =>
 					answered({ swarm: id as string, approved: (await open(id, context)).approved });
 				if (swarm !== undefined) {
+					// Another swarm that waits for a person, a stopped one too, is not gone around. A new one is approved as it
+					// is made, by the server.
+					const auto = approval.auto() && approval.waiting().every((other) => other === swarm);
 					await work(swarm, context, (to, ctx) => (auto ? to.planAuto(plan, ctx) : to.plan(plan, ctx)));
 					return planned(swarm);
 				}
@@ -130,7 +131,6 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					(ctx) => makeAsAgents(here, undefined, SwarmKind, { name, input: plan }, ctx),
 					context,
 				);
-				if (auto) await work(made, context, (to, ctx) => to.planAuto(plan, ctx));
 				return planned(made);
 			},
 		}),

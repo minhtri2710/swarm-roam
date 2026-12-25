@@ -12,7 +12,9 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type FolderPath,
 	type IdOf,
+	idOf,
 	type PiRoamPrincipal,
+	ThingsList,
 	until,
 	type WorkspaceId,
 	withTicks,
@@ -360,4 +362,25 @@ it("starts without a person only while one allows it, and never past a stop", as
 	assert.equal((await plan("Around the stop")).approved, false);
 	assert.match(await refused(START(third.swarm)), /approve/);
 	assert.deepEqual(h.errors, []);
+});
+
+it("starts plans made at the same moment without a person, but none behind one that waits", async () => {
+	const members = [{ name: "vera", brief: "Check", verifier: true }];
+	const PLANS = `const plan = async (goal) => (await ${T}plan({ goal, members: ${JSON.stringify(members)} })).approved;`;
+	const rows = await server.host.root(async (ctx) => {
+		const { list } = await ctx.get(ThingsList, { workspace: h.workspace, kind: SwarmKind.name, from: "" });
+		return (await until(list, () => true, ctx)).rows;
+	}, context);
+	for (const row of rows)
+		await asOwner(idOf(SwarmKind, row)!, async (decide, { revision, approved, finished }, ctx) => {
+			if (!approved && finished === undefined) await decide.approve({ revision }, ctx);
+		});
+	await main("return []");
+	const all = await main<boolean[]>(`${PLANS}
+return [...(await Promise.all([plan("One"), plan("Two"), plan("Three")])), await plan("Four")];`);
+	assert.deepEqual(all, [true, true, true, true]);
+	await setAuto(false);
+	assert.deepEqual(await main(`${PLANS} return [await plan("Waits")];`), [false]);
+	await setAuto(true);
+	assert.deepEqual(await main(`${PLANS} return await Promise.all([plan("Five"), plan("Six")]);`), [false, false]);
 });
