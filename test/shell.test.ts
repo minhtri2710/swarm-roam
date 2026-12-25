@@ -34,8 +34,12 @@ it("goes to a folder whatever its name, and gives the timeout", async () => {
 it("takes an exit code and a timeout as the command's result, and refuses the rest", async () => {
 	const ended = answering({ structuredOutput: { exitCode: 2, output: "no" }, ...error("exit 2") });
 	assert.deepEqual(await ended("x", "/"), { code: 2, output: "no" });
-	const late = answering({ ...error("Command timed out"), durationMs: CHECK_TIMEOUT_S * 1000 + 5 });
-	assert.deepEqual(await late("x", "/"), { code: null, output: "Command timed out" });
+	const timedOut = `Command timed out after ${CHECK_TIMEOUT_S} seconds`;
+	const late = answering({ ...error(timedOut), durationMs: CHECK_TIMEOUT_S * 1000 - 5 });
+	assert.deepEqual(await late("x", "/"), { code: null, output: timedOut });
+	// The duration counts the wait for a person's answer too.
+	const denied = answering({ ...error("Tool call blocked: no"), durationMs: CHECK_TIMEOUT_S * 1000 + 5 });
+	await assert.rejects(denied("x", "/"), /Nothing was recorded.*blocked/);
 	await assert.rejects(
 		answering(error("Tool bash is not available"))("x", "/"),
 		/Nothing was recorded.*not available/,

@@ -15,15 +15,15 @@ export const agentShell =
 	(api: Pick<ToolExecutionApi, "executeTool">, context: Context): Shell =>
 	async (command, folder) => {
 		const args = { command: `cd ${quoted(folder)} || exit\n${command}`, timeout: CHECK_TIMEOUT_S };
-		const { structuredOutput, diagnostics, durationMs = 0 } = await api.executeTool("bash", args, context);
+		const { structuredOutput, diagnostics } = await api.executeTool("bash", args, context);
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };
 		const why = diagnostics
 			.filter(({ severity }) => severity === "error")
 			.map(({ message }) => message)
 			.join("\n");
-		// A timeout is an error without a value; only a command that ran has a duration.
-		if (durationMs >= CHECK_TIMEOUT_S * 1000) return { code: null, output: why };
+		// A timeout is an error without a value. The call's duration doesn't tell it: a wait for a person's answer counts.
+		if (/^Command timed out\b/m.test(why)) return { code: null, output: why };
 		throw new Error(
 			`Nothing was recorded: a check runs its commands with your bash tool, which didn't run "${command}": ${why || "no reason given"}`,
 		);

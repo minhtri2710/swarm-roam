@@ -12,6 +12,7 @@
 - Approving or saving a plan that changed meanwhile says so in full: "The plan changed since you opened it."
 - A finished swarm stays as it is: a late check, task, merge or start no longer changes it.
 - The coordinator hears again of a task's second failed commit after its parts were taken from it.
+- A check whose command you refuse after a long wait is no longer recorded as a failed commit.
 
 ## [0.3.0]
 
