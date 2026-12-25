@@ -68,6 +68,7 @@ Swarm. Members then start as soon as an agent has planned them, which uses your 
 
 ```sh
 npm install --ignore-scripts
+mkdir -p node_modules/@earendil-works
 ln -sfn "$(npm root -g)/@earendil-works/pi-roam" node_modules/@earendil-works/pi-roam
 npm run check
 npm test
