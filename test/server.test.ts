@@ -71,3 +71,24 @@ it("approves a plan by itself only under the setting, and behind no swarm that w
 	assert.equal(await planned(await make("Behind one")), false);
 	await k.things.remove({ workspace: place, thing: waits }, context);
 });
+
+it("proves a task with parts only at the commit merged last, also when it was merged during the check", async () => {
+	const swarm = await k.thingIn(place, "Parts", PLAN);
+	const items = [
+		{ id: "whole", title: "Whole", owner: "coordinator" },
+		{ id: "part", title: "Part", owner: "vera", parent: "whole", status: "done" as const },
+	];
+	const checked = async (sha: string, head?: string) => {
+		const { tasks } = await asAgents(swarm, (work, ctx) => {
+			const verdict = { sha, pass: true, by: "vera", at: Date.now() };
+			return work.judge({ task: "whole", verdict, since: Date.now(), ...(head === undefined ? {} : { head }) }, ctx);
+		});
+		return tasks[0]!.proven ?? false;
+	};
+	const merged = (sha: string) => asAgents(swarm, (work, ctx) => work.integrated({ branch: "b", sha }, ctx));
+	await asAgents(swarm, (work, ctx) => work.setTasks({ items, by: "coordinator" }, ctx));
+	await merged("new");
+	assert.equal(await checked("old"), false, "nothing was merged when the check began");
+	assert.equal(await checked("old", "old"), false, "another commit was merged since the branch was read");
+	assert.equal(await checked("new", "new"), true);
+});

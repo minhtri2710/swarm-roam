@@ -6,6 +6,7 @@
   without a person. It had relied on the session's worker for that.
 - **Stop members** stops the swarm's members and nobody else, whatever the caller names, also when the page is closed
   meanwhile or the coordinator can't be told. A finished swarm can't be stopped.
+- A check of an older commit no longer proves a task with parts when a newer one was merged while it ran.
 
 ## [0.3.0]
 

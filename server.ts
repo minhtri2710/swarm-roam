@@ -229,7 +229,8 @@ export default defineFacet((host) => {
 							checkText(task ?? (merged ? "the merged commit" : "a commit"), verdict),
 						);
 						if (task === undefined) return {};
-						const atHead = head === undefined || head === verdict.sha;
+						// The state's commit too: one merged first while the check ran, or since `head` was read, is only there.
+						const atHead = [head, now.integration?.sha].every((sha) => sha === undefined || sha === verdict.sha);
 						return judge(now.tasks, task, verdict, { since, atHead, failedParts }, Date.now());
 					});
 					// The coordinator's own check answers it; another's wakes it.
