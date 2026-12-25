@@ -14,6 +14,7 @@
 - The coordinator hears again of a task's second failed commit after its parts were taken from it.
 - A check whose command you refuse after a long wait is no longer recorded as a failed commit.
 - **Edit plan** keeps what you typed when the agent changes the plan meanwhile; saving then tells you so.
+- The graph's arrows point the right way with more than ten members too.
 
 ## [0.3.0]
 

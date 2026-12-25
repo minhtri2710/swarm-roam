@@ -62,12 +62,14 @@ export function Graph({
 						const [a, b] = [places.get(from)!, places.get(to)!];
 						const length = Math.hypot(b.x - a.x, b.y - a.y);
 						const [ux, uy] = [(b.x - a.x) / length, (b.y - a.y) / length];
+						// Among many members two bees stand closer than their rooms, and the line would point back.
+						const room = Math.min(ROOM, length / 3);
 						// Bent to one side, so that the line back has its own way.
 						const bend = { x: (a.x + b.x) / 2 - uy * 28, y: (a.y + b.y) / 2 + ux * 28 };
 						return (
 							<g key={`${from} ${to}`}>
 								<path
-									d={`M${a.x + ux * ROOM} ${a.y + uy * ROOM}Q${bend.x} ${bend.y} ${b.x - ux * ROOM} ${b.y - uy * ROOM}`}
+									d={`M${a.x + ux * room} ${a.y + uy * room}Q${bend.x} ${bend.y} ${b.x - ux * room} ${b.y - uy * room}`}
 									fill="none"
 									markerEnd={`url(#${arrow})`}
 									strokeWidth={strokeOf(count)}

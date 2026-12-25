@@ -207,6 +207,28 @@ it("draws who posted to whom, thicker with more posts, and says it in words", as
 	assert.deepEqual(widths, ["3", "1.5", "1.5"]);
 });
 
+it("points a line at whom it is for, however close the bees are", async () => {
+	const names = Array.from({ length: 16 }, (_, index) => `m${index}`);
+	const members = names.map((name) => ({ name, brief: "x" }));
+	const notes = names.map((name, n) => ({ n, by: name, to: [names[n + 1] ?? "coordinator"], at: n, text: "x" }));
+	const { page: at } = await opened({ ...PLAN, members, notes });
+	await at.user.click(await at.screen.findByRole("tab", { name: "Graph" }));
+	const spots = [...document.querySelectorAll<HTMLElement>("[style*=inset-block-start]")].map(({ style }) => ({
+		x: Number.parseFloat(style.insetInlineStart) * 4,
+		y: (Number.parseFloat(style.insetBlockStart) * 850) / 100,
+	}));
+	const lines = [...document.querySelectorAll("path[marker-end]")];
+	assert.deepEqual([spots.length, lines.length], [17, 16]);
+	for (const [index, line] of lines.entries()) {
+		const [x1, y1, , , x2, y2] = line
+			.getAttribute("d")!
+			.match(/-?[\d.]+(e-\d+)?/g)!
+			.map(Number);
+		const [from, to] = [spots[index + 1]!, spots[(index + 2) % 17]!];
+		assert.ok((x2! - x1!) * (to.x - from.x) + (y2! - y1!) * (to.y - from.y) > 0, `line ${index}`);
+	}
+});
+
 it("folds a long post", async () => {
 	const text = "a long line ".repeat(40).trim();
 	const { page: at } = await opened({
