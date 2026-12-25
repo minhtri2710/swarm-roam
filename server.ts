@@ -133,10 +133,12 @@ export default defineFacet((host) => {
 					try {
 						await tell(`approved:${revision}`, approvedText(thing), ctx);
 					} catch (error) {
-						// The coordinator heard nothing, so the button must stay.
-						await change(ctx, (now) => {
-							if (now.revision === revision) now.approved = false;
-						});
+						// The coordinator heard nothing, so the button must stay, also for a person who left meanwhile.
+						await control(BACKGROUND_CONTEXT, (root) =>
+							change(root, (now) => {
+								if (now.revision === revision) now.approved = false;
+							}),
+						);
 						throw error;
 					}
 					return null;

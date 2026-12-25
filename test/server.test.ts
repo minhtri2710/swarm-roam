@@ -7,17 +7,21 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type IdOf,
 	type PiRoamPrincipal,
+	until,
 	type WorkspaceId,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ids, type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
+import { ids, type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { type Plan, SettingsKind, type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
 
 type Work = NonNullable<ReturnType<typeof workOf>>;
+type Decide = NonNullable<ReturnType<typeof decideOf>>;
 type Call = Ctx<PiRoamPrincipal>;
 const workOf = (ref: Awaited<ReturnType<typeof refOf>>) => withTicks(ref, "work");
+const decideOf = (ref: Awaited<ReturnType<typeof refOf>>) => withTicks(ref, "decide");
 const refOf = (ctx: Call, workspace: WorkspaceId, thing: SwarmId) => ctx.get(SwarmKind.contract, { workspace, thing });
 
 const PLAN: Plan = { goal: "Ship", members: [{ name: "vera", brief: "Check it", verifier: true }] };
@@ -91,4 +95,24 @@ it("proves a task with parts only at the commit merged last, also when it was me
 	assert.equal(await checked("old"), false, "nothing was merged when the check began");
 	assert.equal(await checked("old", "old"), false, "another commit was merged since the branch was read");
 	assert.equal(await checked("new", "new"), true);
+});
+
+/** Calls `swarm` as a person who may decide. */
+const asPerson = async <T>(swarm: SwarmId, act: (decide: Decide, ctx: Call) => Promise<T>): Promise<T> =>
+	k.holding(await k.person("Ann"), place, swarm, async (ref, ctx) =>
+		act(decideOf(ref as Awaited<ReturnType<typeof refOf>>)!, ctx),
+	);
+
+it("takes an approval back that the coordinator never heard of, also when the person left", async () => {
+	const swarm = await k.thingIn(place, "Left", PLAN);
+	await asPerson(swarm, async (decide, ctx) => {
+		const { context: call, cancel } = withCancel(ctx);
+		// No worker answers here, so the call is at telling the coordinator when they leave.
+		const approving = decide.approve({ revision: 1 }, call);
+		approving.catch(() => {});
+		await until(decide.swarm, ({ approved }) => approved, within("the approval", ctx));
+		cancel(new Error("left"));
+		await assert.rejects(approving);
+		await until(decide.swarm, ({ approved }) => !approved, within("it taken back", ctx));
+	});
 });

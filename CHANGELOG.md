@@ -7,6 +7,8 @@
 - **Stop members** stops the swarm's members and nobody else, whatever the caller names, also when the page is closed
   meanwhile or the coordinator can't be told. A finished swarm can't be stopped.
 - A check of an older commit no longer proves a task with parts when a newer one was merged while it ran.
+- An approval is taken back when the coordinator didn't hear of it, also when the page is closed meanwhile: the button
+  stays.
 
 ## [0.3.0]
 
