@@ -123,3 +123,25 @@ it("says in the reader's words that the plan changed", async () => {
 		await refused(decide.approve({ revision: 7 }, ctx), "invalid", "changed");
 	});
 });
+
+it("keeps a finished swarm as it is, but for its cleanup and notes", async () => {
+	const swarm = await k.thingIn(place, "Finished", PLAN);
+	const done = await asAgents(swarm, async (work, ctx) => {
+		await work.setTasks({ items: [{ id: "a", title: "A", owner: "vera", status: "done" }], by: "coordinator" }, ctx);
+		await work.finish({ summary: "Done" }, ctx);
+	});
+	await asAgents(swarm, async (work, ctx) => {
+		const verdict = { sha: "s", pass: false, by: "vera", at: 1 };
+		for (const late of [
+			() => work.setTasks({ items: [{ id: "a", status: "open" }], by: "vera" }, ctx),
+			() => work.judge({ task: "a", verdict, since: 1 }, ctx),
+			() => work.integrated({ branch: "b", sha: "s" }, ctx),
+			() => work.finish({ summary: "Again" }, ctx),
+			() => work.started({ members: [] }, ctx),
+		])
+			await assert.rejects(late(), /finished/);
+		assert.deepEqual(work.swarm.value, done);
+		await work.note({ text: "Bye", by: "vera" }, ctx);
+		await work.cleaned({ paths: [], branches: [] }, ctx);
+	});
+});

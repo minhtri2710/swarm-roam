@@ -86,6 +86,9 @@ export default defineFacet((host) => {
 				if (now.revision !== revision)
 					throw invalid("args", "The plan changed since it was read", { message: messages.message("changed") });
 			};
+			const unfinishedOnly = (now: SwarmState) => {
+				if (now.finished !== undefined) throw new Error("This swarm is finished");
+			};
 			const control = <T>(ctx: Context, act: (root: Call) => Promise<T>) => runtime.value.host.root(act, ctx);
 			const tell = (id: string, text: string, ctx: Call) =>
 				control(ctx, async (root) =>
@@ -128,7 +131,7 @@ export default defineFacet((host) => {
 				approve: async ({ revision }, ctx) => {
 					await change(ctx, (now) => {
 						sameRevision(now, revision);
-						if (now.finished !== undefined) throw new Error("This swarm is finished");
+						unfinishedOnly(now);
 						now.approved = true;
 					});
 					try {
@@ -153,7 +156,7 @@ export default defineFacet((host) => {
 				},
 				stop: async (_args, ctx) => {
 					const { revision, members } = await change(ctx, (now) => {
-						if (now.finished !== undefined) throw new Error("This swarm is finished");
+						unfinishedOnly(now);
 						now.approved = false;
 						now.revision += 1;
 						return now;
@@ -191,6 +194,7 @@ export default defineFacet((host) => {
 				},
 				started: async ({ base, members }, ctx) => {
 					await change(ctx, (now) => {
+						unfinishedOnly(now);
 						if (!now.approved) throw new Error("A person must approve the plan first");
 						if (base !== undefined) now.base = base;
 						// A repeated start sends members that started before: they have their brief.
@@ -203,6 +207,7 @@ export default defineFacet((host) => {
 				},
 				setTasks: ({ items, by }, ctx) =>
 					change(ctx, (now) => {
+						unfinishedOnly(now);
 						if (by !== COORDINATOR)
 							for (const { id, status: _, ...rest } of items)
 								if (Object.keys(rest).length > 0 || now.tasks.find((task) => task.id === id)?.owner !== by)
@@ -221,6 +226,7 @@ export default defineFacet((host) => {
 				},
 				judge: async ({ task, verdict, since, head, failedParts }, ctx) => {
 					const judged = await change(ctx, (now): JudgedTask => {
+						unfinishedOnly(now);
 						const merged =
 							now.integration !== undefined && now.integration.sha === verdict.sha && head === verdict.sha;
 						if (merged) now.integration!.verdict = verdict;
@@ -243,6 +249,7 @@ export default defineFacet((host) => {
 				},
 				integrated: async (integration, ctx) => {
 					await change(ctx, (now) => {
+						unfinishedOnly(now);
 						const known = now.integration?.sha === integration.sha;
 						const verdict = known ? now.integration?.verdict : undefined;
 						if (!known)
@@ -267,6 +274,7 @@ export default defineFacet((host) => {
 				},
 				finish: async ({ summary }, ctx) => {
 					await change(ctx, (now) => {
+						unfinishedOnly(now);
 						const why = unfinished(now);
 						if (why !== undefined) throw new Error(why);
 						now.finished = summary;
