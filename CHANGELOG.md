@@ -7,8 +7,8 @@
 - **Stop members** stops the swarm's members and nobody else, whatever the caller names, also when the page is closed
   meanwhile or the coordinator can't be told. A finished swarm can't be stopped.
 - A check of an older commit no longer proves a task with parts when a newer one was merged while it ran.
-- An approval is taken back when the coordinator didn't hear of it, also when the page is closed meanwhile: the button
-  stays.
+- Closing the page while an approval is on its way no longer decides anything: it is taken back, and the button stays,
+  only when the coordinator could not be told.
 - Approving or saving a plan that changed meanwhile says so in full: "The plan changed since you opened it."
 - A finished swarm stays as it is: a late check, task, merge or start no longer changes it.
 - The coordinator hears again of a task's second failed commit after its parts were taken from it.

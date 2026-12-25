@@ -90,7 +90,7 @@ export default defineFacet((host) => {
 				if (now.finished !== undefined) throw new Error("This swarm is finished");
 			};
 			const control = <T>(ctx: Context, act: (root: Call) => Promise<T>) => runtime.value.host.root(act, ctx);
-			const tell = (id: string, text: string, ctx: Call) =>
+			const tell = (id: string, text: string, ctx: Context) =>
 				control(ctx, async (root) =>
 					(await root.get(SessionControl, { session: sessionOf(workspace) })).send(
 						{
@@ -135,9 +135,15 @@ export default defineFacet((host) => {
 						now.approved = true;
 					});
 					try {
-						await tell(`approved:${revision}`, approvedText(thing), ctx);
+						// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.
+						const told = () => tell(`approved:${revision}`, approvedText(thing), BACKGROUND_CONTEXT);
+						await told().catch((error) => {
+							// Nor does a link that dropped tell. Sent again, a message that was heard is dropped as a repeat.
+							if (isChordError(error) && error.code === "unavailable") return told();
+							throw error;
+						});
 					} catch (error) {
-						// The coordinator heard nothing, so the button must stay, also for a person who left meanwhile.
+						// The coordinator heard nothing, so the button must stay.
 						await control(BACKGROUND_CONTEXT, (root) =>
 							change(root, (now) => {
 								if (now.revision === revision) now.approved = false;

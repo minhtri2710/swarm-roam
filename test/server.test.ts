@@ -7,12 +7,10 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type IdOf,
 	type PiRoamPrincipal,
-	until,
 	type WorkspaceId,
-	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ids, type KindServer, kindServer, refused, within } from "@earendil-works/pi-roam/v1/testing";
+import { ids, type KindServer, kindServer, refused } from "@earendil-works/pi-roam/v1/testing";
 import { type Plan, SettingsKind, type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
@@ -102,20 +100,6 @@ const asPerson = async <T>(swarm: SwarmId, act: (decide: Decide, ctx: Call) => P
 	k.holding(await k.person("Ann"), place, swarm, async (ref, ctx) =>
 		act(decideOf(ref as Awaited<ReturnType<typeof refOf>>)!, ctx),
 	);
-
-it("takes an approval back that the coordinator never heard of, also when the person left", async () => {
-	const swarm = await k.thingIn(place, "Left", PLAN);
-	await asPerson(swarm, async (decide, ctx) => {
-		const { context: call, cancel } = withCancel(ctx);
-		// No worker answers here, so the call is at telling the coordinator when they leave.
-		const approving = decide.approve({ revision: 1 }, call);
-		approving.catch(() => {});
-		await until(decide.swarm, ({ approved }) => approved, within("the approval", ctx));
-		cancel(new Error("left"));
-		await assert.rejects(approving);
-		await until(decide.swarm, ({ approved }) => !approved, within("it taken back", ctx));
-	});
-});
 
 it("says in the reader's words that the plan changed", async () => {
 	const swarm = await k.thingIn(place, "Changed", PLAN);
