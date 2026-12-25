@@ -124,3 +124,32 @@ it("tells the coordinator once when two people approve at once", async () => {
 		assert.deepEqual([decide.swarm.value.approved, heard.size], [true, 1]);
 	});
 });
+
+it("keeps an approval that members started on, though it could not be sent", async () => {
+	const swarm = await k.thingIn(place, "Started", PLAN);
+	const refuse = async () => {
+		throw invalid("args", "The session's work ended");
+	};
+	await asPerson(swarm, async (decide, ctx) => {
+		sent = async () => {
+			await started(swarm);
+			await refuse();
+		};
+		await decide.approve({ revision: 1 }, ctx);
+		const { approved, members } = decide.swarm.value;
+		assert.deepEqual([approved, members[0]?.started], [true, true]);
+
+		// Members stopped before are no reason to keep the next approval. (No agent is here to stop, which stop reports.)
+		await decide.stop({ conversations: [] }, ctx).catch(() => {});
+		sent = refuse;
+		await assert.rejects(decide.approve({ revision: 2 }, ctx), /work ended/);
+		assert.equal(decide.swarm.value.approved, false);
+		// The same start again, which changes nothing in the plan, is one all the same.
+		sent = async () => {
+			await started(swarm);
+			await refuse();
+		};
+		await decide.approve({ revision: 2 }, ctx);
+		assert.equal(decide.swarm.value.approved, true);
+	});
+});

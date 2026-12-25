@@ -21,6 +21,7 @@ import {
 	FIRST_SETTINGS,
 	Settings,
 	SettingsKind,
+	type SwarmId,
 	SwarmKind,
 	SwarmState,
 	type SwarmStateV1,
@@ -59,6 +60,8 @@ function ruled<T>(rule: () => T): T {
 }
 
 export default defineFacet((host) => {
+	/** The swarms whose coordinator started members on the approval they have. */
+	const startedOn = new Set<SwarmId>();
 	thingServer(host, SwarmKind, {
 		values: [State],
 		accepts: {
@@ -135,6 +138,7 @@ export default defineFacet((host) => {
 						unfinishedOnly(now);
 						if (now.approved) return false;
 						now.approved = true;
+						startedOn.delete(thing);
 						return true;
 					});
 					if (!given) return null;
@@ -149,13 +153,16 @@ export default defineFacet((host) => {
 							throw error;
 						});
 					} catch (error) {
-						// The coordinator heard nothing, so the button must stay.
-						await control(BACKGROUND_CONTEXT, (root) =>
+						// The coordinator heard nothing, so the button must stay. Unless it started members, having read the
+						// approval: they need Stop.
+						const stands = await control(BACKGROUND_CONTEXT, (root) =>
 							change(root, (now) => {
-								if (now.revision === revision) now.approved = false;
+								if (now.revision !== revision) return false;
+								now.approved = startedOn.has(thing);
+								return now.approved;
 							}),
 						);
-						throw error;
+						if (!stands) throw error;
 					}
 					return null;
 				},
@@ -208,6 +215,7 @@ export default defineFacet((host) => {
 					await change(ctx, (now) => {
 						unfinishedOnly(now);
 						if (!now.approved) throw new Error("A person must approve the plan first");
+						startedOn.add(thing);
 						if (base !== undefined) now.base = base;
 						// A repeated start sends members that started before: they have their brief.
 						for (const { name, brief, started } of now.members)
