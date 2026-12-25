@@ -102,3 +102,25 @@ it("keeps an approval whose answer was lost with the worker's link, and tells it
 		assert.deepEqual([decide.swarm.value.approved, heard.size], [true, 1]);
 	});
 });
+
+it("takes back an approval that could not be sent, and tells the next one", async () => {
+	const swarm = await k.thingIn(place, "Unsent", PLAN);
+	await asPerson(swarm, async (decide, ctx) => {
+		answered = async () => {
+			throw invalid("args", "The session's work ended");
+		};
+		await assert.rejects(decide.approve({ revision: 1 }, ctx), /work ended/);
+		assert.equal(decide.swarm.value.approved, false);
+		answered = async () => {};
+		await decide.approve({ revision: 1 }, ctx);
+		assert.deepEqual([decide.swarm.value.approved, heard.size], [true, 2]);
+	});
+});
+
+it("tells the coordinator once when two people approve at once", async () => {
+	const swarm = await k.thingIn(place, "Twice", PLAN);
+	await asPerson(swarm, async (decide, ctx) => {
+		await Promise.all([decide.approve({ revision: 1 }, ctx), decide.approve({ revision: 1 }, ctx)]);
+		assert.deepEqual([decide.swarm.value.approved, heard.size], [true, 1]);
+	});
+});

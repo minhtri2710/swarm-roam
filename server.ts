@@ -11,6 +11,7 @@ import {
 	sessionOf,
 	ThingsList,
 	until,
+	uuidv7,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
@@ -129,14 +130,19 @@ export default defineFacet((host) => {
 			return {
 				swarm: () => state.value,
 				approve: async ({ revision }, ctx) => {
-					await change(ctx, (now) => {
+					const given = await change(ctx, (now) => {
 						sameRevision(now, revision);
 						unfinishedOnly(now);
+						if (now.approved) return false;
 						now.approved = true;
+						return true;
 					});
+					if (!given) return null;
+					// An id per approval: one given again after it was taken back is no repeat.
+					const id = `approved:${uuidv7()}`;
 					try {
 						// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.
-						const told = () => tell(`approved:${revision}`, approvedText(thing), BACKGROUND_CONTEXT);
+						const told = () => tell(id, approvedText(thing), BACKGROUND_CONTEXT);
 						await told().catch((error) => {
 							// Nor does a link that dropped tell. Sent again, a message that was heard is dropped as a repeat.
 							if (isChordError(error) && error.code === "unavailable") return told();
