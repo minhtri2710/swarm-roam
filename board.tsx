@@ -39,7 +39,7 @@ export function Board({ held, workspace }: Props) {
 	const [picked, setPicked] = useState<string>();
 	const decide = swarm.finished === undefined ? held.can.decide : undefined;
 	if (editing && decide !== undefined)
-		return <PlanForm decide={decide} key={swarm.revision} onDone={() => setEditing(false)} swarm={swarm} />;
+		return <PlanForm decide={decide} onDone={() => setEditing(false)} swarm={swarm} />;
 
 	const main = session?.conversations.rows.find(({ conversation }) => conversation === session.main);
 	const rowOf = (name: string) =>
@@ -298,13 +298,15 @@ function PlanForm({
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(decide);
+	// The plan as it was opened: one changed meanwhile refuses the save, and what was typed stays to be copied.
+	const [revision] = useState(swarm.revision);
 	const [goal, setGoal] = useState(swarm.goal);
 	const [members, setMembers] = useState(swarm.members);
 	const change = (name: string, to: Partial<Member>) =>
 		setMembers((now) => now.map((member) => (member.name === name ? { ...member, ...to } : member)));
 	const save = async () => {
 		const plan = { goal, members: members.map(planMember) };
-		const saved = await action.run((ctx) => decide.edit({ revision: swarm.revision, plan }, ctx));
+		const saved = await action.run((ctx) => decide.edit({ revision, plan }, ctx));
 		if (saved.kind === "done") onDone();
 	};
 	return (

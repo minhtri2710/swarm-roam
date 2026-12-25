@@ -107,6 +107,18 @@ it("edits the plan: a brief, a worktree, a member less", async () => {
 	assert.ok(await at.screen.findByRole("button", { name: "Edit plan" }));
 });
 
+it("keeps what a person typed when the plan changes meanwhile, and saves for the revision they read", async () => {
+	const { page: at, swarm } = await opened(PLAN);
+	await at.user.click(await at.screen.findByRole("button", { name: "Edit plan" }));
+	const goal = () => at.screen.getByLabelText<HTMLTextAreaElement>("Goal");
+	await at.user.type(goal(), " today");
+	swarm.set({ ...PLAN, revision: 4, goal: "Another" });
+	await new Promise((done) => setTimeout(done, 50));
+	assert.equal(goal().value, "Ship the importer today");
+	await at.user.click(at.screen.getByRole("button", { name: "Save plan" }));
+	await waitFor(() => assert.equal((calls(at, "edit")[0] as { revision: number }).revision, 3));
+});
+
 it("shows the board's tasks, posts and merged result, without buttons to a reader", async () => {
 	const failed = { sha: "abcdef1234", pass: false, by, at: 1, command: "npm test", exitCode: 1, output: "2 failed" };
 	const { page: at } = await opened(
