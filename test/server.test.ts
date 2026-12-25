@@ -1,0 +1,73 @@
+// What the server decides itself, whoever calls: the swarm held as a session's worker, past the tools and their checks.
+import assert from "node:assert/strict";
+import { after, before, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type IdOf,
+	type PiRoamPrincipal,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { ids, type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
+import { type Plan, SettingsKind, type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
+import { swarmPlugin } from "../plugin.ts";
+import server from "../server.ts";
+
+type Work = NonNullable<ReturnType<typeof workOf>>;
+type Call = Ctx<PiRoamPrincipal>;
+const workOf = (ref: Awaited<ReturnType<typeof refOf>>) => withTicks(ref, "work");
+const refOf = (ctx: Call, workspace: WorkspaceId, thing: SwarmId) => ctx.get(SwarmKind.contract, { workspace, thing });
+
+const PLAN: Plan = { goal: "Ship", members: [{ name: "vera", brief: "Check it", verifier: true }] };
+const session = ids.session("s1");
+let k: KindServer<typeof SwarmKind>;
+let place: WorkspaceId;
+
+before(async () => {
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context);
+	place = await k.workspace(session);
+});
+after(() => k?.close());
+
+/** Calls `swarm` as the session's agents; its state after. */
+const asAgents = (swarm: SwarmId, act: (work: Work, ctx: Call) => Promise<unknown>): Promise<SwarmState> =>
+	k.holding({ kind: "worker", session }, place, swarm, async (ref, ctx) => {
+		const work = workOf(ref as Awaited<ReturnType<typeof refOf>>)!;
+		await act(work, ctx);
+		return work.swarm.value;
+	});
+
+/** A person sets that swarms start without approval, in `place`. */
+const setAuto = async (auto: boolean) => {
+	const { person } = await k.person("Ann");
+	const by = { kind: "person", person } as const;
+	const thing = (await k.things.make(
+		{ kind: SettingsKind.name, name: "Swarm", workspace: place, input: {}, by },
+		context,
+	)) as IdOf<typeof SettingsKind>;
+	await k.host.root(async (ctx) => {
+		const ref = await ctx.get(SettingsKind.contract, { workspace: place, thing });
+		await withTicks(ref, "edit")!.set({ auto }, ctx);
+	}, context);
+	return thing;
+};
+
+it("approves a plan by itself only under the setting, and behind no swarm that waits", async () => {
+	const planned = async (swarm: SwarmId) => (await asAgents(swarm, (work, ctx) => work.planAuto(PLAN, ctx))).approved;
+	const make = (name: string) => k.thingIn(place, name, PLAN);
+	assert.equal(await planned(await make("No setting")), false);
+	const off = await setAuto(false);
+	assert.equal(await planned(await make("Off")), false);
+	await k.things.remove({ workspace: place, thing: off }, context);
+	await setAuto(true);
+	const waits = await make("Behind those that wait");
+	assert.equal(await planned(waits), false);
+	for (const { thing } of await k.things.placesIn(place, context))
+		if (thing !== waits && (await k.things.thing(thing, context))?.kind === SwarmKind.name)
+			await k.things.remove({ workspace: place, thing }, context);
+	assert.equal(await planned(await make("Behind one")), false);
+	await k.things.remove({ workspace: place, thing: waits }, context);
+});

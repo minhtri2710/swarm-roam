@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The server itself checks **Start swarms without approval**, and that no other swarm waits, before a plan is approved
+  without a person. It had relied on the session's worker for that.
+
 ## [0.3.0]
 
 - New setting, off at first: **Start swarms without approval**. An agent's plan is then approved as it is made, and the

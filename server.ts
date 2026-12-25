@@ -1,4 +1,15 @@
-import { type Ctx, defineFacet, invalid, type PiRoamPrincipal, sessionOf } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	defineFacet,
+	idOf,
+	invalid,
+	type KindName,
+	type PiRoamPrincipal,
+	sessionOf,
+	ThingsList,
+	until,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -85,6 +96,28 @@ export default defineFacet((host) => {
 						root,
 					),
 				);
+			/** Whether a plan needs no person: the setting in effect here says so, and no other swarm here waits for one. */
+			const startsAlone = (ctx: Call) =>
+				control(ctx, async (root) => {
+					const shown = async (kind: KindName) => {
+						const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
+						return (await until(list, () => true, root)).rows.filter(({ hidden }) => !hidden);
+					};
+					const settings = (await shown(SettingsKind.name)).at(-1);
+					if (settings === undefined) return false;
+					const setting = await root.get(SettingsKind.contract, {
+						workspace,
+						thing: idOf(SettingsKind, settings)!,
+					});
+					if (!withTicks(setting, "read")?.settings.value.auto) return false;
+					for (const row of await shown(SwarmKind.name)) {
+						if (row.thing === thing) continue;
+						const other = await root.get(SwarmKind.contract, { workspace, thing: idOf(SwarmKind, row)! });
+						const now = withTicks(other, "read")?.swarm.value;
+						if (now === undefined || (!now.approved && now.finished === undefined)) return false;
+					}
+					return true;
+				});
 
 			return {
 				swarm: () => state.value,
@@ -131,8 +164,9 @@ export default defineFacet((host) => {
 					return null;
 				},
 				planAuto: async (plan, ctx) => {
+					const alone = await startsAlone(ctx);
 					await change(ctx, (now) => {
-						reviseAuto(now, plan);
+						(alone ? reviseAuto : revise)(now, plan);
 						if (now.approved) post(now, COORDINATOR, [], "Approved without a person, as the settings say");
 					});
 					return null;
