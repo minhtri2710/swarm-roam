@@ -120,6 +120,7 @@ export function judge(
 	const before = new Map(tasks.map((other) => [other.id, { ...other }]));
 	const finished =
 		parts.length > 0 && parts.every(({ status, doneAt }) => status === "done" && (doneAt ?? 0) <= since);
+	if (parts.length === 0) delete task.repair;
 	const told: JudgedTask = {};
 	task.verdict = verdict;
 	if (verdict.pass) {

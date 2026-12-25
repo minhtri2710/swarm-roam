@@ -74,6 +74,14 @@ describe("checks", () => {
 		assert.match(judge(tasks, "whole", check("s2", false), AT, 20).notice!, /ask the person/);
 		assert.equal(judge(tasks, "whole", check("s3", false), AT, 20).notice, undefined);
 	});
+
+	it("tells of failures as for any task once a task sent back has no parts left", () => {
+		let tasks = add([], task("whole"), task("part", { parent: "whole" }));
+		tasks = add(tasks, { id: "part", status: "done" });
+		judge(tasks, "whole", check("s1", false), { ...AT, failedParts: ["part"] }, 20);
+		tasks = add(tasks, { id: "part", parent: "" });
+		assert.match(judge(tasks, "whole", check("s2", false), AT, 20).notice!, /Change course/);
+	});
 });
 
 describe("the plan", () => {
