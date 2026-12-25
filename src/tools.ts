@@ -74,7 +74,10 @@ function oneAtATime() {
 }
 const inTurn = oneAtATime();
 
-export function swarmTools(here: Reference<typeof Workspace>, settings: Settings) {
+/** `auto`: whether plans need no person. `waiting`: the session's swarms that wait for one. */
+type Approval = { readonly auto: () => boolean; readonly waiting: () => readonly string[] };
+
+export function swarmTools(here: Reference<typeof Workspace>, settings: Settings, approval: Approval) {
 	/** The session's subagents by name, those not archived. */
 	const subagents = () => {
 		const now = settings.value;
@@ -96,8 +99,9 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 			scope: "main",
 			description:
 				"Plans a swarm (or, with `swarm`, replaces its plan; members already started must stay as they are). Answers " +
-				"{ swarm }. Next show it with pi__things__workspace__open({ thing: swarm }), add tasks, and end your turn: only " +
-				"a person can approve it, and nothing starts before.",
+				"{ swarm, approved }. Next show it with pi__things__workspace__open({ thing: swarm }) and add tasks. approved: true " +
+				"(a person let swarms start by themselves): go on with start. Else end your turn: only a person can approve it, " +
+				"and nothing starts before.",
 			parameters: obj({
 				swarm: opt(Swarm),
 				goal: described(str({ min: 1, max: 4_000 }), "What the swarm is for, and how one sees it is reached"),
@@ -110,19 +114,24 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						"on another model than theirs. model: left out, yours",
 				),
 			}),
-			structuredOutputSchema: obj({ swarm: str() }),
+			structuredOutputSchema: obj({ swarm: str(), approved: bool() }),
 			execute: async ({ swarm, goal, members }, _api, context) => {
 				const plan: Static<typeof Plan> = { goal, members };
+				// Another swarm that waits for a person, a stopped one too, is not gone around with a new one.
+				const auto = approval.auto() && approval.waiting().every((other) => other === swarm);
+				const planned = async (id: SwarmId) =>
+					answered({ swarm: id as string, approved: (await open(id, context)).approved });
 				if (swarm !== undefined) {
-					await work(swarm, context, (to, ctx) => to.plan(plan, ctx));
-					return answered({ swarm: swarm as string });
+					await work(swarm, context, (to, ctx) => (auto ? to.planAuto(plan, ctx) : to.plan(plan, ctx)));
+					return planned(swarm);
 				}
 				const name = goal.length > 60 ? `${goal.slice(0, 59)}…` : goal;
 				const made = await chord(
 					(ctx) => makeAsAgents(here, undefined, SwarmKind, { name, input: plan }, ctx),
 					context,
 				);
-				return answered({ swarm: made as string });
+				if (auto) await work(made, context, (to, ctx) => to.planAuto(plan, ctx));
+				return planned(made);
 			},
 		}),
 		defineTool({

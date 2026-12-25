@@ -20,9 +20,19 @@ subagents.
    **Stop members** stops them and takes the approval back.
 4. At the end the agent names the branch with the result, `swarm/<id>/integration`. Merging it into yours is up to you.
 
+## Let swarms start by themselves
+
+Each plan waits for you at first. To change that, turn on **Start swarms without approval** in Pi's Settings, under
+Swarm. Members then start as soon as an agent has planned them, which uses your models without asking.
+
+- Only a person can change the setting.
+- After **Stop members**, or once you edited a plan, that swarm waits for your approval again. While one of a session's
+  swarms waits for you, its new ones wait too.
+- Merging into your branch stays up to you, and tool calls that need your approval still ask.
+
 ## The rules
 
-- A plan needs a verifier. Changing the plan asks for your approval again.
+- A plan needs a verifier. Changing the plan asks for your approval again, unless swarms may start by themselves.
 - A check runs its commands itself, in a clean checkout of the commit. A pass needs commands that exit 0.
 - After two failed commits on a task, the agent is told to change course.
 - A task split into parts is done only when the parts are done and a check of the merged whole passed. If the whole
@@ -39,7 +49,8 @@ subagents.
 - A check runs its commands with the checking agent's own `bash` tool, ten minutes each. Without `bash` (switched off, or
   not among a subagent's tools), or when a plugin blocks the command, the check is refused and nothing is recorded.
 - A plugin that judges `bash` commands sees `cd '<checkout>' || exit` on the line before the check's command.
-- "The verifier edits nothing" and "only the verifier judges" are instructions, not locks.
+- "The verifier edits nothing" and "only the verifier judges" are instructions, not locks. So is that an agent doesn't
+  finish a swarm you stopped to start another by itself.
 - At most 16 members and 200 tasks. The board keeps the last 200 posts, and the graph counts those.
 - A post wakes nobody. Starts, checks, merges and the finish are posted by the plugin itself; members add notes, for
   those they name with @.

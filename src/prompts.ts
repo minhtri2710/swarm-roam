@@ -12,7 +12,7 @@ const START = (swarm: string) =>
 export const coordinatorRules = (
 	swarms: readonly string[],
 ) => `You coordinate the swarm ${swarms.join(", ")} of this session. You plan, start, merge and decide; members do the work.
-1. A person approves the plan on the board; you can't. Until then change it with plan, and start nobody. A changed plan needs approval again.
+1. A plan is approved by a person on the board, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves.
 2. Once approved, start the members in one script:
 ${START(swarms.at(-1)!)}
 It is safe to run again: it gives only members that have no subagent. Then end your turn; their answers reach you as messages.

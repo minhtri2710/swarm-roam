@@ -1,10 +1,18 @@
 import { type Ctx, defineFacet, invalid, type PiRoamPrincipal, sessionOf } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { COORDINATOR, SwarmKind, SwarmState, type SwarmStateV1 } from "./contract.ts";
+import {
+	COORDINATOR,
+	FIRST_SETTINGS,
+	Settings,
+	SettingsKind,
+	SwarmKind,
+	SwarmState,
+	type SwarmStateV1,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { swarmPlugin } from "./plugin.ts";
-import { EMPTY, revise, unfinished } from "./src/plan.ts";
+import { EMPTY, revise, reviseAuto, unfinished } from "./src/plan.ts";
 import { checkText, migrated, named, post } from "./src/posts.ts";
 import { approvedText, stoppedText } from "./src/prompts.ts";
 import { applyItems, type JudgedTask, judge } from "./src/tasks.ts";
@@ -16,6 +24,12 @@ const State = swarmPlugin.thingValue(SwarmKind, "state", {
 	schema: SwarmState,
 	empty: EMPTY,
 	migrate: (old) => migrated(old as SwarmStateV1),
+});
+
+const SettingsValue = swarmPlugin.thingValue(SettingsKind, "choices", {
+	version: 1,
+	schema: Settings,
+	empty: FIRST_SETTINGS,
 });
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -116,6 +130,13 @@ export default defineFacet((host) => {
 					await change(ctx, (now) => revise(now, plan));
 					return null;
 				},
+				planAuto: async (plan, ctx) => {
+					await change(ctx, (now) => {
+						reviseAuto(now, plan);
+						if (now.approved) post(now, COORDINATOR, [], "Approved without a person, as the settings say");
+					});
+					return null;
+				},
 				started: async ({ base, members }, ctx) => {
 					await change(ctx, (now) => {
 						if (!now.approved) throw new Error("A person must approve the plan first");
@@ -198,6 +219,19 @@ export default defineFacet((host) => {
 						now.finished = summary;
 						post(now, COORDINATOR, [], `Finished: ${summary}`);
 					});
+					return null;
+				},
+			};
+		},
+	});
+	thingServer(host, SettingsKind, {
+		values: [SettingsValue],
+		implement: ({ thing, self }) => {
+			const stored = SettingsValue.at(self, thing);
+			return {
+				settings: () => stored.value,
+				set: async (next, ctx) => {
+					await stored.update(() => next, ctx);
 					return null;
 				},
 			};

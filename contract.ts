@@ -1,6 +1,7 @@
 // The swarm kind: one swarm of a session, with its plan, members, tasks, checks and notes. The session's agents write it
 // through their tools (Work); only people approve, edit or stop (Decide).
 import {
+	admin,
 	arr,
 	bool,
 	editor,
@@ -174,9 +175,34 @@ export const SwarmKindV1 = swarmPlugin.thing("swarm", {
 	input: Plan,
 });
 
-/** Version 2: notes are posts, with a number and whom they are for. */
-export const SwarmKind = SwarmKindV1.evolve((e) => e.state("swarm", SwarmState));
+/**
+ * Version 2: notes are posts, with a number and whom they are for. Version 3: `planAuto`, a plan under the setting that
+ * swarms start without approval.
+ */
+export const SwarmKind = SwarmKindV1.evolve((e) => e.state("swarm", SwarmState)).evolve((e) =>
+	e.addMembers({ methods: { planAuto: method(Plan) } }).changeTick("work", {
+		gives: ["read", "plan", "planAuto", "started", "setTasks", "note", "judge", "integrated", "cleaned", "finish"],
+	}),
+);
 
 export type SwarmId = IdOf<typeof SwarmKind>;
+
+export const Settings = obj({ auto: bool() });
+export const FIRST_SETTINGS = { auto: false };
+
+/** Only people change it: an agent that could would approve its own plans. */
+export const SettingsKind = swarmPlugin.thing("settings", {
+	version: 1,
+	override: true,
+	make: { atLeast: admin, for: "people" },
+	seed: { name: "Swarm", input: {} },
+	state: { settings: Settings },
+	methods: { set: method(Settings) },
+	ticks: {
+		read: { label: messages.message("tickSettings"), gives: ["settings"], atLeast: viewer },
+		edit: { label: messages.message("tickEditSettings"), for: "people", gives: ["read", "set"], atLeast: admin },
+	},
+	input: obj({}),
+});
 
 export const SwarmBoard = swarmPlugin.view("board");

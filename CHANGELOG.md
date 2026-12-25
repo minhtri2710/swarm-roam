@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.0]
+
+- New setting, off at first: **Start swarms without approval**. An agent's plan is then approved as it is made, and the
+  board says so. Only a person can change the setting, and a swarm a person stopped still waits for one.
 - A check's command may be 2,000 characters long, up from 500.
 
 ## [0.2.0]

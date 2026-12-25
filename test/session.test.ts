@@ -11,6 +11,7 @@ import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	type FolderPath,
+	type IdOf,
 	type PiRoamPrincipal,
 	until,
 	type WorkspaceId,
@@ -30,7 +31,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type CodingToolsId, CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
 import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-roam/v1/worker";
-import { type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
+import { SettingsKind, type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
 
 type Decide = NonNullable<ReturnType<typeof decideOf>>;
 type Call = Ctx<PiRoamPrincipal>;
@@ -139,6 +140,19 @@ for (const spawn of spawns) await tools.pi__subagents__tools__spawn(spawn);
 return spawns;`;
 
 let swarm: SwarmId;
+
+/** A person turns the setting that swarms start without approval on or off. */
+const setAuto = (auto: boolean) =>
+	server.host.root(async (ctx) => {
+		const { thing } = await ctx.get(OneThing, { kind: SettingsKind.name });
+		const id = (await until(thing, (now) => now !== "", within("the settings", ctx))) as IdOf<typeof SettingsKind>;
+		const workspace = await (await ctx.get(Things, {})).pi({}, ctx);
+		const link = await server.client(await owner(server, context), context);
+		await link.root(async (own) => {
+			const ref = await own.get(SettingsKind.contract, { workspace, thing: id });
+			await withTicks(ref, "edit")!.set({ auto }, own);
+		}, context);
+	}, context);
 
 it("plans, and starts nobody before a person approved", async () => {
 	const members = [
@@ -308,5 +322,34 @@ return await ${T}cleanup({ swarm: "${swarm}" });`,
 	assert.match(git(dir, "branch", "--list", "swarm/*"), /^swarm\/\w+\/integration$/);
 	await main("return []");
 	assert.equal(h.sections().get("swarm"), undefined);
+	assert.deepEqual(h.errors, []);
+});
+
+it("starts without a person only while one allows it, and never past a stop", async () => {
+	const plan = (goal: string, of?: SwarmId) =>
+		main<{ swarm: SwarmId; approved: boolean }>(
+			`return await ${T}plan(${JSON.stringify({
+				goal,
+				members: [{ name: "zoe", brief: "Check it", verifier: true }],
+				...(of === undefined ? {} : { swarm: of }),
+			})})`,
+		);
+	const first = await plan("Off by default");
+	assert.equal(first.approved, false);
+
+	await setAuto(true);
+	const second = await plan("Behind one that waits");
+	assert.equal(second.approved, false);
+	await asOwner(first.swarm, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	assert.equal((await plan("Behind one that waits", second.swarm)).approved, true);
+	const third = await plan("By itself");
+	assert.equal(third.approved, true);
+	assert.match((await read(third.swarm)).notes[0]!.text, /without a person/);
+	assert.equal((await main<unknown[]>(`return (await ${T}start({ swarm: "${third.swarm}" })).spawns`)).length, 1);
+
+	await asOwner(third.swarm, (decide, _now, ctx) => decide.stop({ conversations: [] }, ctx));
+	assert.equal((await plan("Again", third.swarm)).approved, false);
+	assert.equal((await plan("Around the stop")).approved, false);
+	assert.match(await refused(START(third.swarm)), /approve/);
 	assert.deepEqual(h.errors, []);
 });

@@ -11,6 +11,12 @@ export const messages = swarmPlugin.messages({
 		tickRead: "See the board",
 		tickDecide: "Approve, edit and stop",
 		tickWork: "Run the swarm",
+		tickSettings: "Read",
+		tickEditSettings: "Edit",
+		settingsHidden: "Disabled here: each plan waits until a person approves it.",
+		auto: "Start swarms without approval",
+		autoLine:
+			"Members start as soon as an agent has planned them, which uses your models. A swarm you stop waits for you. Merging into your branch and publishing are never part of it.",
 		changed: "The plan changed since you opened it. Read it again.",
 		goal: "Goal",
 		draft: "Waiting for your approval",

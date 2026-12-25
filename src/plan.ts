@@ -46,6 +46,16 @@ export function revise(state: SwarmState, { goal, members }: Plan): void {
 	state.revision += 1;
 }
 
+/**
+ * As `revise`, but approved without a person. Not where one stopped the swarm or edited its plan since: then the
+ * approval is theirs to give. The first revision is the plan just made.
+ */
+export function reviseAuto(state: SwarmState, plan: Plan): void {
+	const approved = state.approved || state.revision <= 1;
+	revise(state, plan);
+	state.approved = approved;
+}
+
 /** Why the swarm can't be finished yet; undefined when it can. */
 export function unfinished(state: SwarmState): string | undefined {
 	const open = state.tasks.filter(({ status }) => status !== "done").map(({ id }) => id);
