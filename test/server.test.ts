@@ -12,7 +12,7 @@ import {
 	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ids, type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { ids, type KindServer, kindServer, refused, within } from "@earendil-works/pi-roam/v1/testing";
 import { type Plan, SettingsKind, type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
@@ -114,5 +114,12 @@ it("takes an approval back that the coordinator never heard of, also when the pe
 		cancel(new Error("left"));
 		await assert.rejects(approving);
 		await until(decide.swarm, ({ approved }) => !approved, within("it taken back", ctx));
+	});
+});
+
+it("says in the reader's words that the plan changed", async () => {
+	const swarm = await k.thingIn(place, "Changed", PLAN);
+	await asPerson(swarm, async (decide, ctx) => {
+		await refused(decide.approve({ revision: 7 }, ctx), "invalid", "changed");
 	});
 });

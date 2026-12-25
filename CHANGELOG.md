@@ -9,6 +9,7 @@
 - A check of an older commit no longer proves a task with parts when a newer one was merged while it ran.
 - An approval is taken back when the coordinator didn't hear of it, also when the page is closed meanwhile: the button
   stays.
+- Approving or saving a plan that changed meanwhile says so in full: "The plan changed since you opened it."
 
 ## [0.3.0]
 

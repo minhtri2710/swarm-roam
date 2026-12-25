@@ -5,6 +5,7 @@ import {
 	defineFacet,
 	idOf,
 	invalid,
+	isChordError,
 	type KindName,
 	type PiRoamPrincipal,
 	sessionOf,
@@ -52,7 +53,7 @@ function ruled<T>(rule: () => T): T {
 	try {
 		return rule();
 	} catch (error) {
-		throw invalid("args", (error as Error).message);
+		throw isChordError(error) ? error : invalid("args", (error as Error).message);
 	}
 }
 
