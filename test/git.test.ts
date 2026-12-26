@@ -52,7 +52,7 @@ it("makes a worktree git ignores, gives the same one again, and finds the main c
 	const { path, created } = await member("ann");
 	assert.equal(path, join(dir, ".pi/worktrees/swarm-s1/ann"));
 	assert.equal(created, true);
-	assert.deepEqual(await member("ann"), { path, created: false });
+	assert.deepEqual(await member("ann"), { path, created: false, newBranch: false, tip: base });
 	assert.equal(git(dir, "status", "--porcelain"), "");
 	assert.equal((await at(path)).main, dir);
 	rmSync(path, { recursive: true });
@@ -64,6 +64,22 @@ it("leaves no branch behind when a worktree can't be made", async () => {
 	await assert.rejects(member("ann"), /in the way/);
 	await assert.rejects(repo.worktree("s1", "bob", "swarm/s1/bob", "0".repeat(40)));
 	assert.equal(await repo.branch("swarm/s1/bob"), undefined);
+});
+
+it("never takes a branch for its own that someone made just before it", async () => {
+	const env = new NodeExecutionEnv({ cwd: dir });
+	const exec = env.exec.bind(env);
+	env.exec = (command, ...rest) => {
+		const makes = command[1] === "branch" || (command[1] === "worktree" && command[2] === "add");
+		if (makes && spawnSync("git", ["branch", "swarm/s1/ann", base], { cwd: dir }).status === 0) raced = true;
+		return exec(command, ...rest);
+	};
+	let raced = false;
+	const racing = await Repo.at(env, context);
+	const made = await racing.worktree("s1", "ann", "swarm/s1/ann", base).catch(() => undefined);
+	assert.equal(raced, true);
+	assert.equal(await repo.branch("swarm/s1/ann"), base);
+	assert.notEqual(made?.newBranch, true);
 });
 
 it("merges members' branches beside the person's checkout, and none of them on a conflict", async () => {

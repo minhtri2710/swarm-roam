@@ -2,7 +2,7 @@
 // approval by a person, start, work, merge, check, finish, cleanup, across a restart.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -413,4 +413,62 @@ it("starts nobody on a plan that changed during the start, leaves nothing behind
 	const { spawns } = await main<{ spawns: { task: string }[] }>(`return await ${T}start({ swarm: "${raced}" })`);
 	assert.match(spawns[0]!.task, /NEW brief/);
 	assert.match(branches(), /eve/);
+});
+
+it("takes away only what a refused start made itself, and nothing that was worked in since", async () => {
+	await setAuto(false);
+	const names = ["fresh", "had-branch", "had-tree", "got-file", "got-commit"];
+	const planned = (brief: string) => ({
+		goal: "G",
+		members: [
+			...names.map((name) => ({ name, brief, level: "hard" as const, worktree: true })),
+			{ name: "vera-three", brief: "Check", verifier: true },
+		],
+	});
+	const { swarm: raced } = await main<{ swarm: SwarmId }>(
+		`return await ${T}plan(${JSON.stringify(planned("OLD brief"))})`,
+	);
+	await asOwner(raced, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	const short = raced.slice(-8);
+	const tree = (name: string) => join(dir, ".pi/worktrees", `swarm-${short}`, name);
+	git(dir, "branch", `swarm/${short}/had-branch`);
+	git(dir, "worktree", "add", "-b", `swarm/${short}/had-tree`, tree("had-tree"));
+	// Someone at work in a worktree as soon as git made it.
+	const hook = join(dir, ".git/hooks/post-checkout");
+	mkdirSync(join(dir, ".git/hooks"), { recursive: true });
+	writeFileSync(
+		hook,
+		`#!/bin/sh
+case "$PWD" in
+*/got-file) echo x > since.txt ;;
+*/got-commit) git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m since ;;
+esac
+`,
+		{ mode: 0o755 },
+	);
+	try {
+		// No Utils here, so the start looks for the level's model for two seconds.
+		const starting = refused(`return await ${T}start({ swarm: "${raced}" })`);
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		await asOwner(raced, (decide, { revision }, ctx) => decide.edit({ revision, plan: planned("NEW brief") }, ctx));
+		await asOwner(raced, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+		assert.match(await starting, /plan changed/);
+	} finally {
+		rmSync(hook);
+	}
+	const branches = git(dir, "branch", "--list", "--format=%(refname:lstrip=4)", `swarm/${short}/*`).split("\n");
+	assert.deepEqual(
+		names.map((name) => [name, existsSync(tree(name)), branches.includes(name)]),
+		[
+			["fresh", false, false],
+			["had-branch", false, true],
+			["had-tree", true, true],
+			["got-file", true, true],
+			["got-commit", true, true],
+		],
+	);
+
+	const { spawns } = await main<{ spawns: { task: string }[] }>(`return await ${T}start({ swarm: "${raced}" })`);
+	assert.equal(spawns.length, names.length + 1);
+	assert.ok(names.every((name) => existsSync(tree(name))));
 });

@@ -171,7 +171,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					const repo = trees ? await repoOf(api, context) : undefined;
 					const base = state.base ?? (await repo?.commit("HEAD"));
 					const ready: Member[] = [];
-					const made: { path: string; branch: string }[] = [];
+					const made: { path: string; branch: string; newBranch: boolean; tip: string }[] = [];
 					for (const member of missing) {
 						if (!member.worktree) {
 							ready.push({ ...member, started: true });
@@ -179,8 +179,13 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						}
 						const branch = `swarm/${shortId(swarm)}/${member.name}`;
 						const from = state.integration?.sha ?? base!;
-						const { path, created } = await repo!.worktree(shortId(swarm), member.name, branch, from);
-						if (created) made.push({ path, branch });
+						const { path, created, newBranch, tip } = await repo!.worktree(
+							shortId(swarm),
+							member.name,
+							branch,
+							from,
+						);
+						if (created) made.push({ path, branch, newBranch, tip });
 						ready.push({
 							...member,
 							started: true,
@@ -197,10 +202,14 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					try {
 						await work(swarm, context, (to, ctx) => to.started(started, ctx));
 					} catch (error) {
-						// Refused, so nobody works in them: the plan there now may have no such member.
+						// Refused: the plan there now may have no such member. What someone worked in since stays.
 						if (isChordError(error) && error.code === "invalid")
-							for (const { path, branch } of made)
-								if ((await repo!.remove(path)) === undefined)
+							for (const { path, branch, newBranch, tip } of made)
+								if (
+									(await repo!.branch(branch)) === tip &&
+									(await repo!.remove(path)) === undefined &&
+									newBranch
+								)
 									await repo!.deleteMerged(branch, state.integration?.branch);
 						throw error;
 					}

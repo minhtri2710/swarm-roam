@@ -144,14 +144,15 @@ export class Repo {
 
 	/**
 	 * The worktree `name` of swarm `swarm` on `branch`, made from commit `from` unless it is there already (a call
-	 * cut off by a restart, asked again). A failure removes what this call made.
+	 * cut off by a restart, asked again). A failure removes what this call made. `created` and `newBranch` say whether this
+	 * call made the worktree and the branch, `tip` the commit the branch was at.
 	 */
 	async worktree(
 		swarm: string,
 		name: string,
 		branch: string,
 		from: string,
-	): Promise<{ path: string; created: boolean }> {
+	): Promise<{ path: string; created: boolean; newBranch: boolean; tip: string }> {
 		const path = `${await this.folder(swarm)}/${name}`;
 		let held = await this.checkout(branch);
 		if (held !== undefined && !(await this.exists(held))) {
@@ -162,19 +163,21 @@ export class Repo {
 		if (held !== undefined) {
 			if (!held.endsWith(`/.pi/worktrees/swarm-${swarm}/${name}`))
 				throw new Error(`Branch ${branch} is checked out in ${held}`);
-			return { path: held, created: false };
+			return { path: held, created: false, newBranch: false, tip: await this.commit(`refs/heads/${branch}`) };
 		}
 		if (await this.exists(path)) throw new Error(`${path} is in the way: it is no worktree of ${branch}`);
-		const had = await this.branch(branch);
+		// git makes no branch that is there already, so its answer tells whose the branch is.
+		const newBranch = (await this.ran(this.main, ["branch", "--no-track", branch, from])).code === 0;
+		const tip = newBranch ? from : await this.commit(`refs/heads/${branch}`);
 		try {
-			await this.git(this.main, "worktree", "add", ...(had ? [path, branch] : ["-b", branch, path, from]));
+			await this.git(this.main, "worktree", "add", path, branch);
 		} catch (error) {
 			const lasting = this.lasting();
 			await lasting.drop(path);
-			if (had === undefined) await lasting.ran(this.main, ["update-ref", "-d", `refs/heads/${branch}`, from]);
+			if (newBranch) await lasting.ran(this.main, ["update-ref", "-d", `refs/heads/${branch}`, from]);
 			throw error;
 		}
-		return { path, created: true };
+		return { path, created: true, newBranch, tip };
 	}
 
 	/** Removes a worktree this plugin made and nobody works in, a locked one too. */
