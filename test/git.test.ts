@@ -82,6 +82,55 @@ it("never takes a branch for its own that someone made just before it", async ()
 	assert.notEqual(made?.newBranch, true);
 });
 
+it("removes the worktree git failed to finish, with its branch only when that is new", async () => {
+	git(dir, "branch", "swarm/s1/ann");
+	mkdirSync(join(dir, ".git/hooks"), { recursive: true });
+	writeFileSync(join(dir, ".git/hooks/post-checkout"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+	for (const name of ["ann", "bob"]) await assert.rejects(member(name), /worktree failed/);
+	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
+	assert.equal(existsSync(join(dir, ".pi/worktrees/swarm-s1/ann")), false);
+	assert.equal(await repo.branch("swarm/s1/ann"), base);
+	assert.equal(await repo.branch("swarm/s1/bob"), undefined);
+});
+
+for (const [what, args] of [
+	["on no branch", ["--detach"]],
+	["on the member's branch", []],
+] as const)
+	it(`leaves a worktree ${what} that someone made at the same moment, and says so`, async () => {
+		const path = join(dir, ".pi/worktrees/swarm-s1/ann");
+		const env = new NodeExecutionEnv({ cwd: dir });
+		const exec = env.exec.bind(env);
+		env.exec = (command, ...rest) => {
+			if (command[1] === "worktree" && command[2] === "add") {
+				git(dir, "worktree", "add", "-q", ...args, path, "swarm/s1/ann");
+				writeFileSync(join(path, "theirs.txt"), "x");
+			}
+			return exec(command, ...rest);
+		};
+		const racing = await Repo.at(env, context);
+		await assert.rejects(racing.worktree("s1", "ann", "swarm/s1/ann", base), /ann stays/);
+		assert.equal(readFileSync(join(path, "theirs.txt"), "utf8"), "x");
+		assert.equal(git(path, "rev-parse", "HEAD"), base);
+		assert.equal(await repo.branch("swarm/s1/ann"), args.length === 0 ? base : undefined);
+	});
+
+it("leaves its worktrees unlocked, also one a cut-off call had made, but not one someone locked", async () => {
+	const locks = () => git(dir, "worktree", "list", "--porcelain").match(/^locked.*$/gm) ?? [];
+	const { path } = await member("ann");
+	assert.deepEqual(locks(), []);
+	git(dir, "worktree", "lock", "--reason", "swarm start 1", path);
+	assert.equal((await member("ann")).created, false);
+	assert.deepEqual(locks(), []);
+	git(dir, "worktree", "lock", "--reason", "swarm start 2", path);
+	rmSync(path, { recursive: true });
+	assert.equal((await member("ann")).created, true);
+	assert.ok(existsSync(path));
+	git(dir, "worktree", "lock", "--reason", "mine", path);
+	await member("ann");
+	assert.deepEqual(locks(), ["locked mine"]);
+});
+
 it("merges members' branches beside the person's checkout, and none of them on a conflict", async () => {
 	const ann = (await member("ann")).path;
 	const bob = (await member("bob")).path;

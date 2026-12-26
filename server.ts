@@ -60,7 +60,7 @@ const withoutLevels = (now: SwarmState): SwarmStateV2 => ({
 	members: now.members.map(({ level: _, ...member }) => member),
 });
 const ARGS = { args: <T>(old: T) => old };
-/** A start from before version 4 can't say which plan it read: refused, as one of a plan that changed. */
+/** A start from before version 4 can't say which plan it read, so it is refused. */
 const UNKNOWN = -1;
 const PLANNING = {
 	edit: ARGS,
@@ -245,6 +245,10 @@ export default defineFacet((host) => {
 				started: async ({ revision, base, members }, ctx) => {
 					await change(ctx, (now) => {
 						unfinishedOnly(now);
+						if (revision === UNKNOWN)
+							throw new Error(
+								"Swarm was updated and this session still runs the version before: call start again once it runs the new one",
+							);
 						// The approval there now may be of another plan than the one these members were read from.
 						sameRevision(now, revision);
 						if (!now.approved) throw new Error("A person must approve the plan first");

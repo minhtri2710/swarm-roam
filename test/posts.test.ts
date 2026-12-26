@@ -57,7 +57,7 @@ it("shows a member's level to nobody who holds the swarm from before levels, and
 			await withTicks(old, "work")!.plan({ goal: "Ship it", members: [ann, vera] }, ctx);
 			assert.equal(withTicks(old, "read")!.swarm.value.goal, "Ship it");
 			// It can't say which plan it read.
-			await assert.rejects(withTicks(old, "work")!.started({ members: [ann, vera] }, ctx), /changed/);
+			await assert.rejects(withTicks(old, "work")!.started({ members: [ann, vera] }, ctx), /Swarm was updated/);
 		}, context);
 		assert.deepEqual(k.world.errors, []);
 	} finally {

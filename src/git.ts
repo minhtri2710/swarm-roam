@@ -37,6 +37,9 @@ async function run(
 	return { code: result.value.exitCode, stdout, all };
 }
 
+/** Begins the lock git puts on a worktree while a start makes it, which tells it from one someone else made there. */
+const MAKING = "swarm start ";
+
 /** The check worktrees in use now, by this worker. */
 const checking = new Set<string>();
 
@@ -132,14 +135,22 @@ export class Repo {
 		return folder;
 	}
 
-	/** Where branch `branch` is checked out. */
-	private async checkout(branch: string): Promise<string | undefined> {
+	/** The worktree git lists with `field`, and why it is locked. */
+	private async listed(field: string): Promise<{ path: string; lock: string | undefined } | undefined> {
 		for (const record of (await this.git(this.main, "worktree", "list", "--porcelain", "-z")).split("\0\0")) {
 			const [entry, ...fields] = record.split("\0");
-			if (entry?.startsWith("worktree ") && fields.includes(`branch refs/heads/${branch}`))
-				return entry.slice("worktree ".length);
+			if (entry?.startsWith("worktree ") && fields.includes(field))
+				return {
+					path: entry.slice("worktree ".length),
+					lock: fields.find((other) => other.startsWith("locked "))?.slice("locked ".length),
+				};
 		}
 		return undefined;
+	}
+
+	/** Where branch `branch` is checked out. */
+	private async checkout(branch: string): Promise<string | undefined> {
+		return (await this.listed(`branch refs/heads/${branch}`))?.path;
 	}
 
 	/**
@@ -154,7 +165,10 @@ export class Repo {
 		from: string,
 	): Promise<{ path: string; created: boolean; newBranch: boolean; tip: string }> {
 		const path = `${await this.folder(swarm)}/${name}`;
-		let held = await this.checkout(branch);
+		const there = await this.listed(`branch refs/heads/${branch}`);
+		// Left by a start that was cut off; git prunes no locked worktree.
+		if (there?.lock?.startsWith(MAKING)) await this.git(this.main, "worktree", "unlock", there.path);
+		let held = there?.path;
 		if (held !== undefined && !(await this.exists(held))) {
 			// A folder deleted by hand stays registered, and holds the branch, until git prunes it.
 			await this.git(this.main, "worktree", "prune");
@@ -169,14 +183,20 @@ export class Repo {
 		// git makes no branch that is there already, so its answer tells whose the branch is.
 		const newBranch = (await this.ran(this.main, ["branch", "--no-track", branch, from])).code === 0;
 		const tip = newBranch ? from : await this.commit(`refs/heads/${branch}`);
+		const lasting = this.lasting();
+		const lock = `${MAKING}${uuidv7()}`;
 		try {
-			await this.git(this.main, "worktree", "add", path, branch);
+			await this.git(this.main, "worktree", "add", "--lock", "--reason", lock, path, branch);
 		} catch (error) {
-			const lasting = this.lasting();
-			await lasting.drop(path);
-			if (newBranch) await lasting.ran(this.main, ["update-ref", "-d", `refs/heads/${branch}`, from]);
+			const own = await lasting.listed(`locked ${lock}`);
+			if (own !== undefined) await lasting.drop(own.path);
+			if (newBranch && (await lasting.checkout(branch)) === undefined)
+				await lasting.ran(this.main, ["update-ref", "-d", `refs/heads/${branch}`, from]);
+			if (own === undefined && (await lasting.exists(path)))
+				throw new Error(`${(error as Error).message}\n${path} stays: it may be someone else's`);
 			throw error;
 		}
+		await lasting.ran(this.main, ["worktree", "unlock", path]);
 		return { path, created: true, newBranch, tip };
 	}
 
