@@ -1,88 +1,80 @@
-// The board on page stand-ins: approve, edit and stop, its bees, its tabs, and what each shows.
+// The board in a session on a real server: approve, edit and stop, its bees, its tabs, and what each shows.
+// roam-test: plugins node_modules/@earendil-works/pi-roam/src/api/v1/testing/faux-model-provider
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { it } from "node:test";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
+import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { beeOf, coordinatorBee } from "../bee.tsx";
 import { BOARD_READ, Board } from "../board.tsx";
-import { SwarmKind, type SwarmState } from "../contract.ts";
+import { type Plan, type SwarmId, SwarmKind } from "../contract.ts";
 import { linesOf } from "../graph.tsx";
+import { type Act, act, talkedIn } from "./board.node.ts";
 
-const pi = ids.workspace("pi");
-const thing = ids.thing("s1", SwarmKind);
-const PLAN: SwarmState = {
-	revision: 3,
+const PLAN: Plan = {
 	goal: "Ship the importer",
-	approved: false,
 	members: [
 		{ name: "ann", brief: "Write the parser", worktree: true },
 		{ name: "bob", brief: "Write the docs" },
 		{ name: "vera", brief: "Check both", verifier: true },
 	],
-	tasks: [],
-	notes: [],
 };
+const APPROVE: Act = ["approve", { revision: 3 }];
 const by = "vera";
+const BY = { kind: "plugin", plugin: ids.plugin("beowulf.swarm") } as const;
 
-let page: PageStandIns | undefined;
-afterEach(() => page?.close(context));
-
-function Shown() {
-	const held = useThing(SwarmKind, pi, thing, BOARD_READ);
-	return held.kind === "ready" ? (
-		<Board {...({ held: held.held, thing, workspace: pi } as Parameters<typeof Board>[0])} />
-	) : null;
-}
-
-async function opened(state: SwarmState, ticks: ("read" | "decide")[] = ["decide"]) {
-	const swarm = standInValue(state);
-	page = await pageStandIns(
-		{
-			builtIns: ["things", "transcript", "mentions", "preferences", "subagents", "sessions"],
-			tree: {
-				workspace: pi,
-				kind: ids.kind("pi.things.pi"),
-				name: "Pi",
-				things: [{ thing, kind: SwarmKind.name, name: "Importer", ticks }],
-			},
-			serve: [
-				standIn(
-					SwarmKind,
-					({ self, answer }) =>
-						({
-							swarm: () => swarm.watch(self),
-							approve: (args: never, ctx: never) => answer("approve", args, ctx),
-							edit: (args: never, ctx: never) => answer("edit", args, ctx),
-							stop: (args: never, ctx: never) => answer("stop", args, ctx),
-						}) as never,
-				),
-			],
-			answers: () => null,
-		},
-		context,
-	);
+/** The board of a swarm at revision 3 of `plan`, after `acts`; `now` does more to it. */
+async function opened(acts: readonly Act[] = [], as: "participant" | "viewer" = "participant", plan = PLAN) {
+	const page = await componentPage({
+		as,
+		builtIns: ["things", "transcript", "mentions", "preferences", "subagents", "sessions"],
+	});
+	const session = await talkedIn(page.team);
+	const thing = (await page.things.make({
+		kind: SwarmKind.name,
+		workspace: session,
+		name: "Importer",
+		input: plan,
+		by: BY,
+	})) as SwarmId;
+	const now = (...more: Act[]) => act(session, thing, more);
+	await now(["plan", plan], ["plan", plan], ...acts);
+	function Shown() {
+		const held = useThing(SwarmKind, session, thing, BOARD_READ);
+		if (held.kind !== "ready") return null;
+		return (
+			<>
+				<Board {...({ held: held.held, thing, workspace: session } as Parameters<typeof Board>[0])} />
+				<output data-revision={held.held.data.swarm.revision} />
+			</>
+		);
+	}
 	page.render(<Shown />);
-	return { page, swarm };
+	await page.loaded();
+	return { page, now };
 }
-const calls = (from: PageStandIns, method: string) =>
-	from.log.calls.filter((call) => call.method === method).map((call) => call.args);
+const calls = (from: ComponentPage, method: string) =>
+	from.calls.log.filter((call) => call.method === method).map((call) => call.args);
 
 it("shows a draft plan, and approves the revision shown", async () => {
-	const { page: at, swarm } = await opened(PLAN);
+	const { page: at } = await opened();
 	await at.screen.findByText("Ship the importer");
 	assert.ok(at.screen.getByText("Write the parser"));
 	await at.user.click(at.screen.getByRole("button", { name: "Approve and start" }));
-	await waitFor(() => assert.deepEqual(calls(at, "approve"), [{ revision: 3 }]));
-	swarm.set({ ...PLAN, approved: true });
-	await at.user.click(await at.screen.findByRole("button", { name: "Stop members" }));
-	await waitFor(() => assert.deepEqual(calls(at, "stop"), [{ conversations: [] }]));
+	await waitFor(() => assert.equal(calls(at, "approve").length, 1));
+	assert.deepEqual(calls(at, "approve"), [[{ revision: 3 }]]);
+	await at.screen.findByRole("button", { name: "Stop members" });
+	// The button shows once the plan is approved, and takes a press once the coordinator was told too.
+	await at.loaded();
+	await at.user.click(at.screen.getByRole("button", { name: "Stop members" }));
+	await waitFor(() => assert.equal(calls(at, "stop").length, 1));
+	assert.deepEqual(calls(at, "stop"), [[{ conversations: [] }]]);
+	await at.screen.findByRole("button", { name: "Approve and start" });
 });
 
 it("edits the plan: a brief, a worktree, a member less", async () => {
-	const { page: at } = await opened(PLAN);
+	const { page: at } = await opened();
 	await at.user.click(await at.screen.findByRole("button", { name: "Edit plan" }));
 	const brief = at.screen.getByLabelText("Brief of ann");
 	await at.user.clear(brief);
@@ -90,65 +82,62 @@ it("edits the plan: a brief, a worktree, a member less", async () => {
 	await at.user.click(at.screen.getAllByRole("checkbox")[0]!);
 	await at.user.click(at.screen.getByRole("button", { name: "Remove bob" }));
 	await at.user.click(at.screen.getByRole("button", { name: "Save plan" }));
-	await waitFor(() =>
-		assert.deepEqual(calls(at, "edit"), [
-			{
-				revision: 3,
-				plan: {
-					goal: "Ship the importer",
-					members: [
-						{ name: "ann", brief: "Write it well" },
-						{ name: "vera", brief: "Check both", verifier: true },
-					],
-				},
-			},
-		]),
-	);
+	await waitFor(() => assert.equal(calls(at, "edit").length, 1));
+	const members = [
+		{ name: "ann", brief: "Write it well" },
+		{ name: "vera", brief: "Check both", verifier: true },
+	];
+	assert.deepEqual(calls(at, "edit"), [[{ revision: 3, plan: { goal: "Ship the importer", members } }]]);
 	assert.ok(await at.screen.findByRole("button", { name: "Edit plan" }));
 });
 
 it("keeps what a person typed when the plan changes meanwhile, and saves for the revision they read", async () => {
-	const { page: at, swarm } = await opened(PLAN);
+	const { page: at, now } = await opened();
 	await at.user.click(await at.screen.findByRole("button", { name: "Edit plan" }));
 	const goal = () => at.screen.getByLabelText<HTMLTextAreaElement>("Goal");
 	await at.user.type(goal(), " today");
-	swarm.set({ ...PLAN, revision: 4, goal: "Another" });
-	await new Promise((done) => setTimeout(done, 50));
+	await now(["plan", { ...PLAN, goal: "Another" }]);
+	await waitFor(() => assert.ok(document.querySelector("[data-revision='4']") !== null));
 	assert.equal(goal().value, "Ship the importer today");
 	await at.user.click(at.screen.getByRole("button", { name: "Save plan" }));
-	await waitFor(() => assert.equal((calls(at, "edit")[0] as { revision: number }).revision, 3));
+	await waitFor(() => assert.equal(calls(at, "edit").length, 1));
+	assert.deepEqual(
+		calls(at, "edit").map(([args]) => (args as { revision: number }).revision),
+		[3],
+	);
+	await at.screen.findByText("The plan changed since you opened it. Read it again.");
+	assert.equal(goal().value, "Ship the importer today");
 });
 
 it("shows the board's tasks, posts and merged result, without buttons to a reader", async () => {
 	const failed = { sha: "abcdef1234", pass: false, by, at: 1, command: "npm test", exitCode: 1, output: "2 failed" };
+	const merged = { ...failed, sha: "fedcba9876", pass: true };
+	const items = [
+		{ id: "parser", title: "Parse", owner: "ann", status: "in_progress" },
+		{ id: "docs", title: "Document", owner: "bob", after: ["parser"] },
+	];
 	const { page: at } = await opened(
-		{
-			...PLAN,
-			approved: true,
-			tasks: [
-				{ id: "parser", title: "Parse", owner: "ann", status: "in_progress", verdict: failed },
-				{ id: "docs", title: "Document", owner: "bob", status: "open", after: ["parser"] },
-			],
-			integration: {
-				branch: "swarm/x/integration",
-				sha: "fedcba9876",
-				verdict: { ...failed, sha: "fedcba9876", pass: true },
-			},
-			notes: [
-				{ n: 7, by: "ann", to: ["bob", "vera"], at: 1, text: "The format has no header" },
-				{ n: 8, by: "vera", to: ["ann"], at: 2, text: "Failed" },
-			],
-		},
-		["read"],
+		[
+			APPROVE,
+			["setTasks", { items, by: "coordinator" }],
+			["integrated", { branch: "swarm/x/integration", sha: merged.sha }],
+			["judge", { task: "parser", verdict: failed, since: 1 }],
+			["judge", { verdict: merged, since: 1, head: merged.sha }],
+			["note", { by: "ann", text: "@bob @vera The format has no header" }],
+			["note", { by, text: "@ann Failed" }],
+		],
+		"viewer",
 	);
 	await at.screen.findByText("Failed at abcdef1 (vera)");
-	assert.match(at.screen.getByText(/npm test/).textContent!, /exit 1\)\n2 failed/);
+	assert.match(at.screen.getByText(/npm test/, { selector: "pre" }).textContent!, /exit 1\)\n2 failed/);
 	assert.ok(at.screen.getByText("open · bob · after parser"));
 	assert.ok(at.screen.getByText("Passed at fedcba9 (vera)"));
 	assert.ok(at.screen.getByText("Tasks: 0 of 2 done"));
 	const posts = [...document.querySelectorAll("[data-swarm-post]")].map((post) => post.textContent);
-	assert.match(posts[0]!, /not started@ann → @bob @vera#7 · .*The format has no header/);
-	assert.match(posts[1]!, /@vera → @ann#8/);
+	assert.equal(posts.length, 5);
+	assert.match(posts[3]!, /not started@ann → @bob @vera#4 · .*The format has no header/);
+	assert.match(posts[4]!, /@vera → @ann#5/);
+	await at.loaded();
 	assert.equal(at.screen.queryAllByRole("button").length, 0);
 });
 
@@ -164,7 +153,7 @@ it("colours a bee by what its member does, in words too", async () => {
 		[coordinatorBee(draft, "idle"), coordinatorBee(draft, "busy"), coordinatorBee(running, "idle")],
 		["approval", "working", "idle"],
 	);
-	const { page: at } = await opened(PLAN);
+	const { page: at } = await opened();
 	await at.screen.findByText("Ship the importer");
 	assert.equal(at.screen.getAllByText("needs approval").length, 4);
 	const bees = [...document.querySelectorAll("[data-bee]")];
@@ -173,15 +162,15 @@ it("colours a bee by what its member does, in words too", async () => {
 });
 
 it("opens a draft on Members and a running swarm on Board, until a person picks a tab", async () => {
-	const { page: at, swarm } = await opened(PLAN);
+	const { page: at, now } = await opened();
 	const shown = () => at.screen.getByRole("tab", { selected: true }).textContent;
 	await at.screen.findByText("Ship the importer");
 	assert.equal(shown(), "Members");
-	swarm.set({ ...PLAN, approved: true });
+	await now(APPROVE);
 	await waitFor(() => assert.equal(shown(), "Board"));
 	await at.user.click(at.screen.getByRole("tab", { name: "Graph" }));
 	assert.equal(shown(), "Graph");
-	swarm.set(PLAN);
+	await now(["stop", { conversations: [] }]);
 	await at.screen.findByRole("button", { name: "Approve and start" });
 	assert.equal(shown(), "Graph");
 });
@@ -199,7 +188,10 @@ it("draws who posted to whom, thicker with more posts, and says it in words", as
 		{ from: "ann", to: "vera", count: 1 },
 		{ from: "bob", to: "ann", count: 1 },
 	]);
-	const { page: at } = await opened({ ...PLAN, approved: true, notes });
+	const posts = notes.map(
+		({ by, to }): Act => ["note", { by, text: [...to.map((name) => `@${name}`), "x"].join(" ") }],
+	);
+	const { page: at } = await opened([APPROVE, ...posts]);
 	await at.user.click(await at.screen.findByRole("tab", { name: "Graph" }));
 	assert.ok(at.screen.getByText("@ann → @bob: 2 posts"));
 	assert.ok(at.screen.getByText("@bob → @ann: 1 post"));
@@ -209,9 +201,9 @@ it("draws who posted to whom, thicker with more posts, and says it in words", as
 
 it("points a line at whom it is for, however close the bees are", async () => {
 	const names = Array.from({ length: 16 }, (_, index) => `m${index}`);
-	const members = names.map((name) => ({ name, brief: "x" }));
-	const notes = names.map((name, n) => ({ n, by: name, to: [names[n + 1] ?? "coordinator"], at: n, text: "x" }));
-	const { page: at } = await opened({ ...PLAN, members, notes });
+	const members = names.map((name, n) => ({ name, brief: "x", ...(n === 0 ? { verifier: true } : {}) }));
+	const posts = names.map((name, n): Act => ["note", { by: name, text: `@${names[n + 1] ?? "coordinator"} x` }]);
+	const { page: at } = await opened(posts, "participant", { ...PLAN, members });
 	await at.user.click(await at.screen.findByRole("tab", { name: "Graph" }));
 	const spots = [...document.querySelectorAll<HTMLElement>("[style*=inset-block-start]")].map(({ style }) => ({
 		x: Number.parseFloat(style.insetInlineStart) * 4,
@@ -231,11 +223,7 @@ it("points a line at whom it is for, however close the bees are", async () => {
 
 it("folds a long post", async () => {
 	const text = "a long line ".repeat(40).trim();
-	const { page: at } = await opened({
-		...PLAN,
-		approved: true,
-		notes: [{ n: 1, by: "ann", to: [], at: 1, text }],
-	});
+	const { page: at } = await opened([APPROVE, ["note", { by: "ann", text }]]);
 	const button = await at.screen.findByRole("button", { name: "Show all" });
 	await at.user.click(button);
 	assert.equal(at.screen.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded"), "true");
