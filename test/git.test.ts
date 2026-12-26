@@ -131,6 +131,28 @@ it("leaves its worktrees unlocked, also one a cut-off call had made, but not one
 	assert.deepEqual(locks(), ["locked mine"]);
 });
 
+it("finds what a call that ended right after making a worktree left, and removes it", async () => {
+	const env = new NodeExecutionEnv({ cwd: dir });
+	const exec = env.exec.bind(env);
+	let ended = false;
+	env.exec = async (command, ...rest) => {
+		if (ended) throw new Error("the worker is gone");
+		const ran = await exec(command, ...rest);
+		ended = command[1] === "worktree" && command[2] === "add";
+		return ran;
+	};
+	const cutOff = await Repo.at(env, context);
+	await assert.rejects(cutOff.worktree("s1", "ann", "swarm/s1/ann", base), /worker is gone/);
+	const path = join(dir, ".pi/worktrees/swarm-s1/ann");
+	assert.match(git(dir, "worktree", "list", "--porcelain"), /^locked swarm start /m);
+	assert.deepEqual(await repo.cutOff("s1"), [{ name: "ann", path, branch: "swarm/s1/ann" }]);
+	assert.deepEqual(await repo.cutOff("s2"), []);
+	assert.equal(await repo.remove(path), undefined);
+	assert.equal(existsSync(path), false);
+	assert.deepEqual(await repo.cutOff("s1"), []);
+	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
+});
+
 it("merges members' branches beside the person's checkout, and none of them on a conflict", async () => {
 	const ann = (await member("ann")).path;
 	const bob = (await member("bob")).path;

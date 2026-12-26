@@ -403,15 +403,24 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						if (why === undefined) paths.push(path);
 						else kept.push(`${path}: ${why}`);
 					};
+					const drop = async (branch: string) => {
+						if (await repo.deleteMerged(branch, state.integration?.branch)) branches.push(branch);
+						else kept.push(`${branch}: it is not merged or still checked out`);
+					};
 					for (const { name, path, branch } of state.members) {
 						if (members !== undefined && !members.includes(name)) continue;
 						if (path !== undefined) await remove(path);
-						if (branch === undefined) continue;
-						if (await repo.deleteMerged(branch, state.integration?.branch)) branches.push(branch);
-						else kept.push(`${branch}: it is not merged or still checked out`);
+						if (branch !== undefined) await drop(branch);
 					}
-					if (state.finished !== undefined && state.integration?.path !== undefined)
-						await remove(state.integration.path);
+					if (state.finished !== undefined) {
+						if (state.integration?.path !== undefined) await remove(state.integration.path);
+						// Of a start that was cut off before it could say so here; no start goes on with them now.
+						for (const { name, path, branch } of await repo.cutOff(shortId(swarm))) {
+							if (members !== undefined && !members.includes(name)) continue;
+							await remove(path);
+							if (branch !== state.integration?.branch) await drop(branch);
+						}
+					}
 					await repo.dropChecks(shortId(swarm));
 					await work(swarm, context, (to, ctx) => to.cleaned({ paths, branches }, ctx));
 					return answered({ removed: [...paths, ...branches], kept });

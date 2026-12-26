@@ -335,6 +335,59 @@ return await ${T}cleanup({ swarm: "${swarm}" });`,
 	assert.deepEqual(h.errors, []);
 });
 
+it("cleans up a worktree that a start cut off right after making it left locked, and nobody else's", async () => {
+	const names = ["cut", "cut-dirty", "cut-gone", "theirs", "locked", "switched"];
+	const plan = {
+		goal: "Cut off",
+		members: [
+			...names.map((name) => ({ name, brief: "Work", worktree: true })),
+			{ name: "vic", brief: "Check", verifier: true },
+		],
+	};
+	const { swarm: cut } = await main<{ swarm: SwarmId }>(`return await ${T}plan(${JSON.stringify(plan)})`);
+	const short = cut.slice(-8);
+	const tree = (name: string, of = short) => join(dir, ".pi/worktrees", `swarm-${of}`, name);
+	const add = (name: string, lock?: string, of = short) => {
+		const locked = lock === undefined ? [] : ["--lock", "--reason", lock];
+		git(dir, "worktree", "add", "-q", ...locked, "-b", `swarm/${of}/${name}`, tree(name, of));
+	};
+	// As git leaves them when the worker ends before the unlock.
+	for (const name of ["cut", "cut-dirty", "cut-gone", "switched"]) add(name, `swarm start ${name}`);
+	writeFileSync(join(tree("cut-dirty"), "new.txt"), "x");
+	rmSync(tree("cut-gone"), { recursive: true });
+	// Made by others: in this swarm's folder, in another swarm's, and one that someone took for a branch of their own.
+	add("theirs");
+	add("locked", "mine");
+	add("cut", "swarm start other", "other");
+	git(tree("switched"), "switch", "-q", "-c", "own");
+	const away = join(dir, ".pi/worktrees/away");
+	git(dir, "worktree", "add", "-q", "--lock", "--reason", "swarm start away", "-b", `swarm/${short}/away`, away);
+	const left = () => names.filter((name) => existsSync(tree(name)));
+	const cleanup = `return await ${T}cleanup({ swarm: "${cut}" })`;
+
+	assert.deepEqual(await main(cleanup), { removed: [], kept: [] }, "a start may still go on with them");
+	const others = `await ${T}cleanup({ swarm: "${cut}", members: ["vic"] })`;
+	const { some, all } = await main<Record<"some" | "all", { removed: string[]; kept: string[] }>>(
+		`await ${T}finish({ swarm: "${cut}", summary: "Not needed" });
+		return { some: ${others}, all: await ${T}cleanup({ swarm: "${cut}" }) };`,
+	);
+	assert.deepEqual(some, { removed: [], kept: [] });
+	const { removed, kept } = all;
+	assert.deepEqual(left(), ["cut-dirty", "theirs", "locked", "switched"]);
+	assert.ok(existsSync(tree("cut", "other")));
+	assert.ok(existsSync(away));
+	assert.deepEqual(
+		removed.sort(),
+		[tree("cut"), tree("cut-gone"), `swarm/${short}/cut`, `swarm/${short}/cut-gone`].sort(),
+	);
+	assert.match(kept.join("\n"), /cut-dirty: it has uncommitted files/);
+
+	rmSync(join(tree("cut-dirty"), "new.txt"));
+	assert.deepEqual((await main<{ kept: string[] }>(cleanup)).kept, []);
+	assert.deepEqual(left(), ["theirs", "locked", "switched"]);
+	assert.deepEqual(h.errors, []);
+});
+
 it("starts without a person only while one allows it, and never past a stop", async () => {
 	const plan = (goal: string, of?: SwarmId) =>
 		main<{ swarm: SwarmId; approved: boolean }>(

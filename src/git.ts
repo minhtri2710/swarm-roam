@@ -135,17 +135,19 @@ export class Repo {
 		return folder;
 	}
 
-	/** The worktree git lists with `field`, and why it is locked. */
-	private async listed(field: string): Promise<{ path: string; lock: string | undefined } | undefined> {
-		for (const record of (await this.git(this.main, "worktree", "list", "--porcelain", "-z")).split("\0\0")) {
+	/** The worktrees git lists, and why each is locked. */
+	private async all(): Promise<{ path: string; lock: string | undefined; fields: string[] }[]> {
+		return (await this.git(this.main, "worktree", "list", "--porcelain", "-z")).split("\0\0").flatMap((record) => {
 			const [entry, ...fields] = record.split("\0");
-			if (entry?.startsWith("worktree ") && fields.includes(field))
-				return {
-					path: entry.slice("worktree ".length),
-					lock: fields.find((other) => other.startsWith("locked "))?.slice("locked ".length),
-				};
-		}
-		return undefined;
+			if (!entry?.startsWith("worktree ")) return [];
+			const lock = fields.find((other) => other.startsWith("locked "))?.slice("locked ".length);
+			return [{ path: entry.slice("worktree ".length), lock, fields }];
+		});
+	}
+
+	/** The worktree git lists with `field`. */
+	private async listed(field: string) {
+		return (await this.all()).find(({ fields }) => fields.includes(field));
 	}
 
 	/** Where branch `branch` is checked out. */
@@ -294,9 +296,29 @@ export class Repo {
 			if (name.startsWith("_check-") && !checking.has(name)) await this.drop(path);
 	}
 
+	/**
+	 * The worktrees a start of swarm `swarm` made and was cut off before it unlocked them, still on their member's branch.
+	 * Only that lock tells them from one someone else made there.
+	 */
+	async cutOff(swarm: string): Promise<{ name: string; path: string; branch: string }[]> {
+		return (await this.all()).flatMap(({ path, lock, fields }) => {
+			const name = path.slice(path.lastIndexOf("/") + 1);
+			const branch = `swarm/${swarm}/${name}`;
+			const own = path.endsWith(`/.pi/worktrees/swarm-${swarm}/${name}`) && lock?.startsWith(MAKING);
+			return own && fields.includes(`branch refs/heads/${branch}`) ? [{ name, path, branch }] : [];
+		});
+	}
+
+	/** Takes the lock of a start that was cut off away; anyone else's stays, and git then keeps the worktree. */
+	private async unlockOwn(path: string): Promise<void> {
+		const there = (await this.all()).find((one) => one.path === path);
+		if (there?.lock?.startsWith(MAKING)) await this.git(this.main, "worktree", "unlock", path);
+	}
+
 	/** Removes a worktree, or says why it is kept: work in it would be lost. */
 	async remove(path: string): Promise<string | undefined> {
 		if (!(await this.exists(path))) {
+			await this.unlockOwn(path);
 			await this.git(this.main, "worktree", "prune");
 			return undefined;
 		}
@@ -323,6 +345,7 @@ export class Repo {
 			"--glob=refs/*",
 		);
 		if (lost !== "") return `commit ${lost.slice(0, 12)} is on no branch`;
+		await this.unlockOwn(path);
 		await this.git(this.main, "worktree", "remove", path);
 		return undefined;
 	}

@@ -17,6 +17,8 @@
   only when the coordinator could not be told.
 - Approving or saving a plan that changed meanwhile says so in full: "The plan changed since you opened it."
 - A finished swarm stays as it is: a late check, task, merge or start no longer changes it.
+- Cleanup of a finished swarm also removes the worktree of a start that was cut off right after making it. Git had kept
+  it locked. A worktree the swarm did not make itself stays.
 - The coordinator hears again of a task's second failed commit after its parts were taken from it.
 - A check whose command you refuse after a long wait is no longer recorded as a failed commit.
 - **Edit plan** keeps what you typed when the agent changes the plan meanwhile; saving then tells you so.
