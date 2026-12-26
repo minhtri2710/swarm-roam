@@ -91,6 +91,16 @@ it("edits the plan: a brief, a worktree, a member less", async () => {
 	assert.ok(await at.screen.findByRole("button", { name: "Edit plan" }));
 });
 
+it("shows a member's level, and keeps it when a person edits the plan", async () => {
+	const levelled: Plan = { ...PLAN, members: [{ name: "ann", brief: "Write", level: "hard" }, PLAN.members[2]!] };
+	const { page: at } = await opened([], "participant", levelled);
+	await at.screen.findByText(/hard level/);
+	await at.user.click(at.screen.getByRole("button", { name: "Edit plan" }));
+	await at.user.click(await at.screen.findByRole("button", { name: "Save plan" }));
+	await waitFor(() => assert.equal(calls(at, "edit").length, 1));
+	assert.deepEqual(calls(at, "edit"), [[{ revision: 3, plan: levelled }]]);
+});
+
 it("keeps what a person typed when the plan changes meanwhile, and saves for the revision they read", async () => {
 	const { page: at, now } = await opened();
 	await at.user.click(await at.screen.findByRole("button", { name: "Edit plan" }));

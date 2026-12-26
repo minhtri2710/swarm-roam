@@ -24,6 +24,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	COORDINATOR,
+	type Level,
 	type Member,
 	type Plan,
 	PlanMember,
@@ -35,6 +36,7 @@ import {
 	Verdict,
 } from "../contract.ts";
 import { Repo } from "./git.ts";
+import { levelModel } from "./levels.ts";
 import { memberTask } from "./prompts.ts";
 import { agentShell } from "./shell.ts";
 
@@ -111,7 +113,8 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						"or area), MUST NOT TOUCH, DONE MEANS (a check one can see). worktree: true for one that edits files in a git " +
 						"repository: its own checkout and branch, from the last commit (uncommitted changes are not in it); else it " +
 						"shares your folder. verifier: true for at least one, that edits nothing and checks the others' commits; best " +
-						"on another model than theirs. model: left out, yours",
+						"on another model than theirs. level: easy, medium or hard, a model a person set for such work, picked when " +
+						"the member starts; model, when given, goes before it. Without either, or when the level has none: yours",
 				),
 			}),
 			structuredOutputSchema: obj({ swarm: str(), approved: bool() }),
@@ -155,6 +158,12 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					if (taken !== undefined)
 						throw invalid("args", `A subagent is named ${taken.name} already: archive it or rename the member`);
 					const missing = state.members.filter(({ name }) => !names.has(name));
+					const named = new Set(missing.flatMap(({ model, level }) => (model || !level ? [] : [level])));
+					const levels = new Map<Level, ModelChoice | null>(
+						await Promise.all(
+							[...named].map(async (level) => [level, await levelModel(level, api, context)] as const),
+						),
+					);
 					const trees = missing.some(({ worktree }) => worktree);
 					const repo = trees ? await repoOf(api, context) : undefined;
 					const base = state.base ?? (await repo?.commit("HEAD"));
@@ -179,12 +188,15 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						to.started({ ...(base === undefined ? {} : { base }), members: ready }, ctx),
 					);
 					return answered({
-						spawns: ready.map((member) => ({
-							name: member.name,
-							task: memberTask(swarm, state.goal, member),
-							...(member.model === undefined ? {} : { model: member.model }),
-							...(member.folder === undefined ? {} : { location: { folder: member.folder } }),
-						})),
+						spawns: ready.map((member) => {
+							const model = member.model ?? (member.level && levels.get(member.level));
+							return {
+								name: member.name,
+								task: memberTask(swarm, state.goal, member),
+								...(model && { model }),
+								...(member.folder === undefined ? {} : { location: { folder: member.folder } }),
+							};
+						}),
 					});
 				}),
 		}),

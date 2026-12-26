@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, defineFacet } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { kindServer } from "@earendil-works/pi-roam/v1/testing";
-import { MAX_NOTES, SwarmKind, SwarmKindV1, SwarmStateV1 } from "../contract.ts";
+import { MAX_NOTES, SwarmKind, SwarmKindV1, SwarmKindV3, SwarmStateV1, SwarmStateV2 } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
 import { EMPTY } from "../src/plan.ts";
@@ -36,6 +36,33 @@ it("says a check in one line", () => {
 	assert.equal(checkText("docs", { ...verdict, pass: true, summary: "ok" }), "Check of docs passed at abcdef1: ok");
 });
 
+it("loads a swarm version 2 stored as it is", async () => {
+	const old: SwarmStateV2 = {
+		...{ revision: 2, goal: "Ship", members, approved: true, tasks: [] },
+		notes: [{ n: 7, by: "ann", to: ["vera"], at: 5, text: "@vera please look" }],
+	};
+	assert.deepEqual(await reloaded(SwarmKindV3, 2, SwarmStateV2, old), old);
+});
+
+it("shows a member's level to nobody who holds the swarm from before levels, and takes their plans", async () => {
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	const k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context);
+	try {
+		const ann = { name: "ann", brief: "Write" };
+		const vera = { name: "vera", brief: "Check", verifier: true };
+		const thing = await k.thingIn(k.pi, "New", { goal: "Ship", members: [{ ...ann, level: "hard" }, vera] });
+		await k.host.root(async (ctx) => {
+			const old = await ctx.get(SwarmKindV3.contract, { workspace: k.pi, thing });
+			assert.deepEqual(withTicks(old, "read")!.swarm.value.members, [ann, vera]);
+			await withTicks(old, "work")!.plan({ goal: "Ship it", members: [ann, vera] }, ctx);
+			assert.equal(withTicks(old, "read")!.swarm.value.goal, "Ship it");
+		}, context);
+		assert.deepEqual(k.world.errors, []);
+	} finally {
+		await k.close();
+	}
+});
+
 it("loads a swarm version 1 stored", async () => {
 	const old: SwarmStateV1 = {
 		...{ revision: 2, goal: "Ship", members, approved: true, tasks: [] },
@@ -44,19 +71,38 @@ it("loads a swarm version 1 stored", async () => {
 			{ by: "vera", at: 6, text: "Fine" },
 		],
 	};
-	const empty: SwarmStateV1 = { ...EMPTY, notes: [] };
-	const StateV1 = swarmPlugin.thingValue(SwarmKindV1, "state", { version: 1, schema: SwarmStateV1, empty });
-	const serverV1 = defineFacet((host) => {
-		thingServer(host, SwarmKindV1, {
-			values: [StateV1],
+	assert.deepEqual(await reloaded(SwarmKindV1, 1, SwarmStateV1, old), {
+		...old,
+		notes: [
+			{ n: 1, by: "ann", to: ["vera"], at: 5, text: "@vera please look" },
+			{ n: 2, by: "vera", to: [], at: 6, text: "Fine" },
+		],
+	});
+});
+
+/** What a swarm stored by an older plugin as `old` reads once this one took over. */
+async function reloaded(
+	Kind: typeof SwarmKindV1 | typeof SwarmKindV3,
+	version: number,
+	schema: typeof SwarmStateV1 | typeof SwarmStateV2,
+	old: SwarmStateV1 | SwarmStateV2,
+): Promise<unknown> {
+	const State = swarmPlugin.thingValue(Kind as typeof SwarmKindV1, "state", {
+		version,
+		schema: schema as typeof SwarmStateV1,
+		empty: { ...EMPTY, notes: [] },
+	});
+	const before = defineFacet((host) => {
+		thingServer(host, Kind as typeof SwarmKindV1, {
+			values: [State],
 			making: async ({ thing }, ctx) => {
-				await StateV1.start(thing, old, ctx);
+				await State.start(thing, old, ctx);
 			},
-			implement: ({ thing, self }) => ({ swarm: () => StateV1.at(self, thing).value }) as never,
+			implement: ({ thing, self }) => ({ swarm: () => State.at(self, thing).value }) as never,
 		});
 	});
 	const root = fileURLToPath(new URL("../", import.meta.url));
-	const k = await kindServer({ name: swarmPlugin.name, root, server: serverV1 }, SwarmKind, context);
+	const k = await kindServer({ name: swarmPlugin.name, root, server: before }, SwarmKind, context);
 	try {
 		const thing = await k.thingIn(k.pi, "Old", { goal: "Ship", members: [{ name: "ann", brief: "Write" }] });
 		await k.world.reload(swarmPlugin.name, context, server);
@@ -67,15 +113,9 @@ it("loads a swarm version 1 stored", async () => {
 			thing,
 			async (ref) => (ref as { swarm?: { value: unknown } }).swarm?.value,
 		);
-		assert.deepEqual(now, {
-			...old,
-			notes: [
-				{ n: 1, by: "ann", to: ["vera"], at: 5, text: "@vera please look" },
-				{ n: 2, by: "vera", to: [], at: 6, text: "Fine" },
-			],
-		});
 		assert.deepEqual(k.world.errors, []);
+		return now;
 	} finally {
 		await k.close();
 	}
-});
+}

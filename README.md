@@ -30,6 +30,14 @@ Swarm. Members then start as soon as an agent has planned them, which uses your 
   swarms waits for you, its new ones wait too.
 - Merging into your branch stays up to you, and tool calls that need your approval still ask.
 
+## Models by level
+
+A plan can give a member a level, `easy`, `medium` or `hard`, instead of a model: "put the writers on easy and the
+verifier on hard". The levels are those of Beowulf's Utils plugin. The model is looked up when the member starts, so a
+level you change later counts for members that start after that; those that run keep theirs. A model named in the plan
+goes before the level. Without Utils, or when the level has no model the session may use, the member runs on the
+session's model.
+
 ## The rules
 
 - A plan needs a verifier. Changing the plan asks for your approval again, unless swarms may start by themselves.

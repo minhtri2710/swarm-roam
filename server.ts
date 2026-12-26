@@ -26,6 +26,7 @@ import {
 	SwarmKind,
 	SwarmState,
 	type SwarmStateV1,
+	type SwarmStateV2,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { swarmPlugin } from "./plugin.ts";
@@ -37,10 +38,10 @@ import { applyItems, type JudgedTask, judge } from "./src/tasks.ts";
 type Call = Ctx<PiRoamPrincipal>;
 
 const State = swarmPlugin.thingValue(SwarmKind, "state", {
-	version: 2,
+	version: 3,
 	schema: SwarmState,
 	empty: EMPTY,
-	migrate: (old) => migrated(old as SwarmStateV1),
+	migrate: (old, from) => (from === 1 ? migrated(old as SwarmStateV1) : (old as SwarmStateV2)),
 });
 
 const SettingsValue = swarmPlugin.thingValue(SettingsKind, "choices", {
@@ -52,6 +53,14 @@ const SettingsValue = swarmPlugin.thingValue(SettingsKind, "choices", {
 const ALONE = "Approved without a person, as the settings say";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+/** The state for a holder from before version 4, which knows no `level`. */
+const withoutLevels = (now: SwarmState): SwarmStateV2 => ({
+	...now,
+	members: now.members.map(({ level: _, ...member }) => member),
+});
+const ARGS = { args: <T>(old: T) => old };
+const PLANNING = { edit: ARGS, plan: ARGS, started: ARGS };
 
 /** What the swarm's rules refuse, as the refusal of a call. */
 function ruled<T>(rule: () => T): T {
@@ -89,7 +98,17 @@ export default defineFacet((host) => {
 	thingServer(host, SwarmKind, {
 		values: [State],
 		accepts: {
-			1: { state: { swarm: (now) => ({ ...now, notes: now.notes.map(({ by, at, text }) => ({ by, at, text })) }) } },
+			1: {
+				state: {
+					swarm: (now) => ({
+						...withoutLevels(now),
+						notes: now.notes.map(({ by, at, text }) => ({ by, at, text })),
+					}),
+				},
+				methods: PLANNING,
+			},
+			2: { state: { swarm: withoutLevels }, methods: PLANNING },
+			3: { state: { swarm: withoutLevels }, methods: { ...PLANNING, planAuto: ARGS } },
 		},
 		making: async ({ thing, workspace, input }, ctx) => {
 			const state = copy(EMPTY);

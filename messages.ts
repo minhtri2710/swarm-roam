@@ -34,6 +34,7 @@ export const messages = swarmPlugin.messages({
 		verifier: "verifier",
 		ownBranch: "own branch",
 		sharedFolder: "shared folder",
+		level: (level: string) => `${level} level`,
 		ownWorktree: "Works in its own git worktree",
 		briefOf: (name: string) => `Brief of ${name}`,
 		brief: "Brief",

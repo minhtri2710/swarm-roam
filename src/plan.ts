@@ -7,10 +7,11 @@ export const EMPTY: SwarmState = { revision: 0, goal: "", members: [], approved:
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const RESERVED = [COORDINATOR, "main", "integration"];
 
-const planned = ({ name, brief, model, worktree, verifier }: PlanMember): PlanMember => ({
+export const planned = ({ name, brief, model, level, worktree, verifier }: PlanMember): PlanMember => ({
 	name,
 	brief,
 	...(model === undefined ? {} : { model }),
+	...(level === undefined ? {} : { level }),
 	...(worktree ? { worktree } : {}),
 	...(verifier ? { verifier } : {}),
 });

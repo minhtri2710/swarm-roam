@@ -13,7 +13,6 @@ import {
 	COORDINATOR,
 	type Member,
 	type Note,
-	type PlanMember,
 	type SwarmKind,
 	type SwarmState,
 	type Task,
@@ -21,6 +20,7 @@ import {
 } from "./contract.ts";
 import { Graph } from "./graph.tsx";
 import { messages } from "./messages.ts";
+import { planned } from "./src/plan.ts";
 
 export const BOARD_READ = ["swarm"] as const;
 const AGENT_READ = ["subagents", "conversations", "main"] as const;
@@ -305,7 +305,7 @@ function PlanForm({
 	const change = (name: string, to: Partial<Member>) =>
 		setMembers((now) => now.map((member) => (member.name === name ? { ...member, ...to } : member)));
 	const save = async () => {
-		const plan = { goal, members: members.map(planMember) };
+		const plan = { goal, members: members.map(planned) };
 		const saved = await action.run((ctx) => decide.edit({ revision, plan }, ctx));
 		if (saved.kind === "done") onDone();
 	};
@@ -366,20 +366,16 @@ function PlanForm({
 	);
 }
 
-const planMember = ({ name, brief, model, worktree, verifier }: Member): PlanMember => ({
-	name,
-	brief,
-	...(model === undefined ? {} : { model }),
-	...(worktree ? { worktree } : {}),
-	...(verifier ? { verifier } : {}),
-});
-
 function MemberRow({ member, shown }: { readonly member: Member; readonly shown: Shown }) {
 	const { t } = useMessages(messages);
 	const words = [
 		...(member.verifier ? [t("verifier")] : []),
 		member.branch ?? t(member.worktree ? "ownBranch" : "sharedFolder"),
-		...(member.model === undefined ? [] : [member.model.model]),
+		...(member.model !== undefined
+			? [member.model.model]
+			: member.level !== undefined
+				? [t("level", member.level)]
+				: []),
 	];
 	return (
 		<Row shown={shown} words={words}>

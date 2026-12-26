@@ -1,5 +1,12 @@
 // The board's posts: what members write and what the server itself says happened, in one capped list.
-import { COORDINATOR, MAX_NOTES, type SwarmState, type SwarmStateV1, type Verdict } from "../contract.ts";
+import {
+	COORDINATOR,
+	MAX_NOTES,
+	type SwarmState,
+	type SwarmStateV1,
+	type SwarmStateV2,
+	type Verdict,
+} from "../contract.ts";
 
 /** Adds a post. Nobody posts to themselves. */
 export function post(state: SwarmState, by: string, to: readonly string[], text: string): void {
@@ -21,7 +28,7 @@ export function checkText(what: string, { pass, sha, summary, command }: Verdict
 }
 
 /** A state of version 1: its notes get their numbers and recipients. */
-export const migrated = (old: SwarmStateV1): SwarmState => ({
+export const migrated = (old: SwarmStateV1): SwarmStateV2 => ({
 	...old,
 	notes: old.notes.map((note, index) => ({
 		...note,

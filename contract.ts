@@ -31,25 +31,26 @@ export const COORDINATOR = "coordinator";
 
 const Goal = str({ min: 1, max: 4_000 });
 
-/** A member as the plan gives it. */
-const PLAN_MEMBER = {
+export const Level = oneOf("easy", "medium", "hard");
+export type Level = Static<typeof Level>;
+
+/** A member as the plan gave it up to version 3. */
+const PLAN_MEMBER_V3 = {
 	name: str({ min: 1, max: 40 }),
 	brief: str({ min: 1, max: 8_000 }),
 	model: opt(ModelChoice),
 	worktree: opt(bool()),
 	verifier: opt(bool()),
 };
+/** `path`, `folder`: its worktree and where it works in it; `branch`: its branch. Gone once cleaned up. */
+const STARTED = { started: opt(bool()), path: opt(str()), folder: opt(str()), branch: opt(str()) };
+const MemberV3 = obj({ ...PLAN_MEMBER_V3, ...STARTED });
+
+/** A member as the plan gives it. `level`: names its model when it starts, unless `model` does. */
+const PLAN_MEMBER = { ...PLAN_MEMBER_V3, level: opt(Level) };
 export const PlanMember = obj(PLAN_MEMBER);
 export type PlanMember = Static<typeof PlanMember>;
-
-/** `path`, `folder`: its worktree and where it works in it; `branch`: its branch. Gone once cleaned up. */
-export const Member = obj({
-	...PLAN_MEMBER,
-	started: opt(bool()),
-	path: opt(str()),
-	folder: opt(str()),
-	branch: opt(str()),
-});
+export const Member = obj({ ...PLAN_MEMBER, ...STARTED });
 export type Member = Static<typeof Member>;
 
 /** A check of a commit. `command`, `exitCode` (null: killed) and `output` say which command failed and how. */
@@ -110,7 +111,7 @@ const SWARM = {
 	/** Goes up with every change of the plan and every stop: an approval names the one it is for. */
 	revision: int(),
 	goal: str(),
-	members: arr(Member),
+	members: arr(MemberV3),
 	approved: bool(),
 	/** The commit members' branches start from. */
 	base: opt(str()),
@@ -120,9 +121,12 @@ const SWARM = {
 };
 export const SwarmStateV1 = obj({ ...SWARM, notes: arr(NoteV1) });
 export type SwarmStateV1 = Static<typeof SwarmStateV1>;
-export const SwarmState = obj({ ...SWARM, notes: arr(Note) });
+export const SwarmStateV2 = obj({ ...SWARM, notes: arr(Note) });
+export type SwarmStateV2 = Static<typeof SwarmStateV2>;
+export const SwarmState = obj({ ...SWARM, members: arr(Member), notes: arr(Note) });
 export type SwarmState = Static<typeof SwarmState>;
 
+const PlanV3 = obj({ goal: Goal, members: arr(obj(PLAN_MEMBER_V3), { min: 1, max: MAX_MEMBERS }) });
 export const Plan = obj({ goal: Goal, members: arr(PlanMember, { min: 1, max: MAX_MEMBERS }) });
 export type Plan = Static<typeof Plan>;
 
@@ -135,11 +139,11 @@ export const SwarmKindV1 = swarmPlugin.thing("swarm", {
 	state: { swarm: SwarmStateV1 },
 	methods: {
 		approve: method(obj({ revision: int() })),
-		edit: method(obj({ revision: int(), plan: Plan })),
+		edit: method(obj({ revision: int(), plan: PlanV3 })),
 		/** Stops the members and takes the approval back. `conversations` is not read: the server knows the members'. */
 		stop: method(obj({ conversations: arr(ConversationKey, { max: MAX_MEMBERS }) })),
-		plan: method(Plan),
-		started: method(obj({ base: opt(str()), members: arr(Member, { max: MAX_MEMBERS }) })),
+		plan: method(PlanV3),
+		started: method(obj({ base: opt(str()), members: arr(MemberV3, { max: MAX_MEMBERS }) })),
 		setTasks: method(obj({ items: arr(TaskItem, { min: 1, max: 50 }), by: By }), arr(Task)),
 		note: method(obj({ text: str({ min: 1, max: 4_000 }), by: By })),
 		/** `since`: when the check began; `head`: the merged branch's commit then. */
@@ -172,17 +176,27 @@ export const SwarmKindV1 = swarmPlugin.thing("swarm", {
 			atLeast: editor,
 		},
 	},
-	input: Plan,
+	input: PlanV3,
 });
 
 /**
  * Version 2: notes are posts, with a number and whom they are for. Version 3: `planAuto`, a plan under the setting that
- * swarms start without approval.
+ * swarms start without approval. Version 4: a member's `level`.
  */
-export const SwarmKind = SwarmKindV1.evolve((e) => e.state("swarm", SwarmState)).evolve((e) =>
-	e.addMembers({ methods: { planAuto: method(Plan) } }).changeTick("work", {
+export const SwarmKindV3 = SwarmKindV1.evolve((e) => e.state("swarm", SwarmStateV2)).evolve((e) =>
+	e.addMembers({ methods: { planAuto: method(PlanV3) } }).changeTick("work", {
 		gives: ["read", "plan", "planAuto", "started", "setTasks", "note", "judge", "integrated", "cleaned", "finish"],
 	}),
+);
+export const SwarmKind = SwarmKindV3.evolve(
+	(e) =>
+		e
+			.state("swarm", SwarmState)
+			.args("edit", obj({ revision: int(), plan: Plan }))
+			.args("plan", Plan)
+			.args("planAuto", Plan)
+			.args("started", obj({ base: opt(str()), members: arr(Member, { max: MAX_MEMBERS }) })),
+	{ input: Plan },
 );
 
 export type SwarmId = IdOf<typeof SwarmKind>;
