@@ -17,6 +17,9 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
+/** What the stand-in does instead of an answer, by the model's id a level is set to. */
+export const FAULTS = ["hangs", "throws", "nonsense", "nothing"];
+
 export type LevelsSession = {
 	readonly server: TestServer;
 	readonly h: TestHarness;

@@ -3,8 +3,11 @@
 ## [Unreleased]
 
 - New: a member of a plan can have a level (easy, medium, hard) instead of a model. Its model comes from the Utils
-  plugin's levels when it starts; without one it runs on the session's model, as before. Swarms saved by this version
-  can't be read by an older one.
+  plugin's levels when it starts; without one it runs on the session's model, as before.
+- Going back to an older version: once that meets one swarm saved by this one, it refuses all swarms, new ones too.
+  Nothing is lost: install this version again and they work.
+- A start is refused when the plan changed after it was read, also when you approved the new plan meanwhile. It had run
+  the old briefs under the new approval.
 - The server itself checks **Start swarms without approval**, and that no other swarm waits, before a plan is approved
   without a person. It had relied on the session's worker for that.
 - **Stop members** stops the swarm's members and nobody else, whatever the caller names, also when the page is closed

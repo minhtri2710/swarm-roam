@@ -4,6 +4,7 @@ import {
 	type Context,
 	described,
 	invalid,
+	isChordError,
 	obj,
 	oneOf,
 	opt,
@@ -36,7 +37,7 @@ import {
 	Verdict,
 } from "../contract.ts";
 import { Repo } from "./git.ts";
-import { levelModel } from "./levels.ts";
+import { levelModel, unused } from "./levels.ts";
 import { memberTask } from "./prompts.ts";
 import { agentShell } from "./shell.ts";
 
@@ -142,12 +143,14 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 			scope: "main",
 			description:
 				"Prepares the approved plan's members (their worktrees and branches) and answers `spawns`: the arguments of one " +
-				"pi__subagents__tools__spawn call each, which you make. Only for members with no subagent, so it is safe to call again.",
+				"pi__subagents__tools__spawn call each, which you make. Only for members with no subagent, so it is safe to call " +
+				"again. Refused when the plan changed meanwhile: once it is approved, call it again. note: a level that gave no model.",
 			parameters: obj({ swarm: Swarm }),
 			structuredOutputSchema: obj({
 				spawns: arr(
 					obj({ name: str(), task: str(), model: opt(ModelChoice), location: opt(obj({ folder: str() })) }),
 				),
+				note: opt(str()),
 			}),
 			execute: ({ swarm }, api, context) =>
 				inTurn(async () => {
@@ -168,6 +171,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					const repo = trees ? await repoOf(api, context) : undefined;
 					const base = state.base ?? (await repo?.commit("HEAD"));
 					const ready: Member[] = [];
+					const made: { path: string; branch: string }[] = [];
 					for (const member of missing) {
 						if (!member.worktree) {
 							ready.push({ ...member, started: true });
@@ -175,7 +179,8 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						}
 						const branch = `swarm/${shortId(swarm)}/${member.name}`;
 						const from = state.integration?.sha ?? base!;
-						const { path } = await repo!.worktree(shortId(swarm), member.name, branch, from);
+						const { path, created } = await repo!.worktree(shortId(swarm), member.name, branch, from);
+						if (created) made.push({ path, branch });
 						ready.push({
 							...member,
 							started: true,
@@ -184,10 +189,29 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 							folder: `${path}/${repo!.prefix}`.replace(/\/$/, ""),
 						});
 					}
-					await work(swarm, context, (to, ctx) =>
-						to.started({ ...(base === undefined ? {} : { base }), members: ready }, ctx),
-					);
+					const started = {
+						revision: state.revision,
+						...(base === undefined ? {} : { base }),
+						members: ready,
+					};
+					try {
+						await work(swarm, context, (to, ctx) => to.started(started, ctx));
+					} catch (error) {
+						// Refused, so nobody works in them: the plan there now may have no such member.
+						if (isChordError(error) && error.code === "invalid")
+							for (const { path, branch } of made)
+								if ((await repo!.remove(path)) === undefined)
+									await repo!.deleteMerged(branch, state.integration?.branch);
+						throw error;
+					}
+					const without = [...levels].flatMap(([level, model]) => {
+						const names = ready
+							.filter((member) => !member.model && member.level === level)
+							.map(({ name }) => name);
+						return model === null ? [unused(level, `${names.join(", ")} run on yours`)] : [];
+					});
 					return answered({
+						...(without.length === 0 ? {} : { note: without.join(" ") }),
 						spawns: ready.map((member) => {
 							const model = member.model ?? (member.level && levels.get(member.level));
 							return {

@@ -6,7 +6,7 @@ import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { within } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-roam/v1/worker";
 import { SettingsKind, type SwarmState } from "../contract.ts";
-import { type LevelsSession, levelsSession } from "./levels-session.ts";
+import { FAULTS, type LevelsSession, levelsSession } from "./levels-session.ts";
 
 const T = "tools.beowulf__swarm__swarm__";
 type Spawn = { name: string; model?: { model: string; thinking: string } };
@@ -86,6 +86,33 @@ it("starts members on their level's model as it is then, and leaves those that r
 		const { members: kept } = await script<SwarmState>(session, `await ${T}read({ swarm: "${swarm}" })`);
 		assert.deepEqual([kept[0]!.level, kept[0]!.model], ["hard", undefined]);
 		assert.deepEqual(session.h.errors, []);
+	} finally {
+		await session.close();
+	}
+});
+
+it("starts members on the session's model when Utils breaks, and says so", async () => {
+	const session = await levelsSession("with Utils");
+	try {
+		await startAlone(session);
+		const { swarm } = await plan(session, [
+			{ name: "ann", brief: "Write", level: "hard" },
+			{ name: "vera", brief: "Check", verifier: true },
+		]);
+		for (const fault of FAULTS) {
+			await session.levels({ hard: fault });
+			const at = Date.now();
+			const started = await script<{ spawns: Spawn[]; note?: string }>(
+				session,
+				`await ${T}start({ swarm: "${swarm}" })`,
+			);
+			assert.ok(Date.now() - at < 5_000, fault);
+			assert.deepEqual(models(started.spawns), { ann: undefined, vera: undefined }, fault);
+			assert.match(started.note ?? "", /hard gave no model.*yours/, fault);
+		}
+		await session.levels({ hard: "faux-thinking" });
+		const { note } = await script<{ note?: string }>(session, `await ${T}start({ swarm: "${swarm}" })`);
+		assert.equal(note, undefined);
 	} finally {
 		await session.close();
 	}

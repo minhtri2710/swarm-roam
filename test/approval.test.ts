@@ -65,10 +65,10 @@ after(() => k?.close());
 
 const asPerson = async <T>(swarm: SwarmId, act: (decide: ReturnType<typeof decideOf>, ctx: Call) => Promise<T>) =>
 	k.holding(await k.person("Ann"), place, swarm, async (ref, ctx) => act(decideOf(ref as Ref), ctx));
-const started = (swarm: SwarmId) =>
+const started = (swarm: SwarmId, revision = 1) =>
 	k.holding({ kind: "worker", session }, place, swarm, async (ref, ctx) => {
 		const members = PLAN.members.map((member) => ({ ...member, started: true }));
-		await withTicks(ref as Ref, "work")!.started({ members }, ctx);
+		await withTicks(ref as Ref, "work")!.started({ revision, members }, ctx);
 	});
 const settled = () => new Promise((done) => setTimeout(done, 100));
 
@@ -146,10 +146,26 @@ it("keeps an approval that members started on, though it could not be sent", asy
 		assert.equal(decide.swarm.value.approved, false);
 		// The same start again, which changes nothing in the plan, is one all the same.
 		sent = async () => {
-			await started(swarm);
+			await started(swarm, 2);
 			await refuse();
 		};
 		await decide.approve({ revision: 2 }, ctx);
 		assert.equal(decide.swarm.value.approved, true);
 	});
+});
+
+it("refuses a start of another plan than the approved one, and marks nobody started", async () => {
+	answered = async () => {};
+	const swarm = await k.thingIn(place, "Raced", PLAN);
+	const read = () => asPerson(swarm, async (decide) => decide.swarm.value);
+	await asPerson(swarm, async (decide, ctx) => {
+		await decide.approve({ revision: 1 }, ctx);
+		await decide.edit({ revision: 1, plan: { ...PLAN, goal: "Another" } }, ctx);
+		await decide.approve({ revision: 2 }, ctx);
+	});
+	const before = await read();
+	await assert.rejects(started(swarm, 1), /changed/);
+	assert.deepEqual(await read(), before);
+	await started(swarm, 2);
+	assert.ok((await read()).members.every(({ started }) => started));
 });

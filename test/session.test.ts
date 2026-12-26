@@ -384,3 +384,33 @@ return [...(await Promise.all([plan("One"), plan("Two"), plan("Three")])), await
 	await setAuto(true);
 	assert.deepEqual(await main(`${PLANS} return await Promise.all([plan("Five"), plan("Six")]);`), [false, false]);
 });
+
+it("starts nobody on a plan that changed during the start, leaves nothing behind, and starts the new one", async () => {
+	await setAuto(false);
+	const vera = { name: "vera-two", brief: "Check", verifier: true };
+	const planned = (brief: string) => ({
+		goal: "G",
+		members: [{ name: "eve", brief, level: "hard" as const, worktree: true }, vera],
+	});
+	const { swarm: raced } = await main<{ swarm: SwarmId }>(
+		`return await ${T}plan(${JSON.stringify(planned("OLD brief"))})`,
+	);
+	await asOwner(raced, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	const trees = () => git(dir, "worktree", "list");
+	const branches = () => git(dir, "branch", "--list", "swarm/*/eve");
+	const before = trees();
+
+	// No Utils here, so the start looks for the level's model for two seconds.
+	const starting = refused(`return await ${T}start({ swarm: "${raced}" })`);
+	await new Promise((resolve) => setTimeout(resolve, 700));
+	await asOwner(raced, (decide, { revision }, ctx) => decide.edit({ revision, plan: planned("NEW brief") }, ctx));
+	await asOwner(raced, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	assert.match(await starting, /plan changed/);
+	const now = await read(raced);
+	assert.deepEqual([now.members[0]!.brief, now.members.some(({ started }) => started)], ["NEW brief", false]);
+	assert.deepEqual([trees(), branches()], [before, ""]);
+
+	const { spawns } = await main<{ spawns: { task: string }[] }>(`return await ${T}start({ swarm: "${raced}" })`);
+	assert.match(spawns[0]!.task, /NEW brief/);
+	assert.match(branches(), /eve/);
+});

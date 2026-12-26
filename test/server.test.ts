@@ -121,7 +121,7 @@ it("keeps a finished swarm as it is, but for its cleanup and notes", async () =>
 			() => work.judge({ task: "a", verdict, since: 1 }, ctx),
 			() => work.integrated({ branch: "b", sha: "s" }, ctx),
 			() => work.finish({ summary: "Again" }, ctx),
-			() => work.started({ members: [] }, ctx),
+			() => work.started({ revision: 1, members: [] }, ctx),
 		])
 			await assert.rejects(late(), /finished/);
 		assert.deepEqual(work.swarm.value, done);

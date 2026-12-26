@@ -181,7 +181,7 @@ export const SwarmKindV1 = swarmPlugin.thing("swarm", {
 
 /**
  * Version 2: notes are posts, with a number and whom they are for. Version 3: `planAuto`, a plan under the setting that
- * swarms start without approval. Version 4: a member's `level`.
+ * swarms start without approval. Version 4: a member's `level`, and a start names its plan.
  */
 export const SwarmKindV3 = SwarmKindV1.evolve((e) => e.state("swarm", SwarmStateV2)).evolve((e) =>
 	e.addMembers({ methods: { planAuto: method(PlanV3) } }).changeTick("work", {
@@ -195,7 +195,8 @@ export const SwarmKind = SwarmKindV3.evolve(
 			.args("edit", obj({ revision: int(), plan: Plan }))
 			.args("plan", Plan)
 			.args("planAuto", Plan)
-			.args("started", obj({ base: opt(str()), members: arr(Member, { max: MAX_MEMBERS }) })),
+			// `revision`: the plan the members were read from.
+			.args("started", obj({ revision: int(), base: opt(str()), members: arr(Member, { max: MAX_MEMBERS }) })),
 	{ input: Plan },
 );
 

@@ -60,7 +60,13 @@ const withoutLevels = (now: SwarmState): SwarmStateV2 => ({
 	members: now.members.map(({ level: _, ...member }) => member),
 });
 const ARGS = { args: <T>(old: T) => old };
-const PLANNING = { edit: ARGS, plan: ARGS, started: ARGS };
+/** A start from before version 4 can't say which plan it read: refused, as one of a plan that changed. */
+const UNKNOWN = -1;
+const PLANNING = {
+	edit: ARGS,
+	plan: ARGS,
+	started: { args: <T extends object>(old: T) => ({ ...old, revision: UNKNOWN }) },
+};
 
 /** What the swarm's rules refuse, as the refusal of a call. */
 function ruled<T>(rule: () => T): T {
@@ -236,9 +242,11 @@ export default defineFacet((host) => {
 					});
 					return null;
 				},
-				started: async ({ base, members }, ctx) => {
+				started: async ({ revision, base, members }, ctx) => {
 					await change(ctx, (now) => {
 						unfinishedOnly(now);
+						// The approval there now may be of another plan than the one these members were read from.
+						sameRevision(now, revision);
 						if (!now.approved) throw new Error("A person must approve the plan first");
 						startedOn.add(thing);
 						if (base !== undefined) now.base = base;
