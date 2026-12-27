@@ -2,12 +2,14 @@ import {
 	BACKGROUND_CONTEXT,
 	type Context,
 	type Ctx,
+	contribute,
 	defineFacet,
 	idOf,
 	invalid,
 	isChordError,
 	type KindName,
 	type PiRoamPrincipal,
+	reportError,
 	sessionOf,
 	ThingsList,
 	until,
@@ -34,6 +36,7 @@ import { EMPTY, revise, reviseAuto, unfinished } from "./src/plan.ts";
 import { checkText, migrated, named, post } from "./src/posts.ts";
 import { approvedText, stoppedText } from "./src/prompts.ts";
 import { applyItems, type JudgedTask, judge } from "./src/tasks.ts";
+import { type Approval, serveUntold, Untold } from "./src/untold.ts";
 
 type Call = Ctx<PiRoamPrincipal>;
 
@@ -98,7 +101,59 @@ async function startsAlone(workspace: WorkspaceId, thing: SwarmId, root: Call): 
 	return true;
 }
 
+/** Tells the coordinator of `thing`; a repeat of `id` is dropped. */
+const send = async (workspace: WorkspaceId, thing: SwarmId, id: string, text: string, root: Call) =>
+	(await root.get(SessionControl, { session: sessionOf(workspace) })).send(
+		{
+			text,
+			author: { kind: "plugin", plugin: swarmPlugin.name, name: "Swarm" },
+			requestId: `${thing}:${id}`,
+			whenBusy: "steer",
+		},
+		root,
+	);
+
+/** Tells an approval that a server left untold when it stopped, unless it was never saved or no longer stands. */
+async function tellLeft(id: string, { swarm, workspace, revision }: Approval, root: Call): Promise<void> {
+	const rowsOf = async () => {
+		const { list } = await root.get(ThingsList, { workspace, kind: SwarmKind.name, from: "" });
+		return (await until(list, () => true, root)).rows;
+	};
+	const rows = await rowsOf().catch((error) => {
+		// Its session was removed.
+		if (isChordError(error, "forbidden")) return [];
+		throw error;
+	});
+	const row = rows.find(({ thing }) => thing === swarm);
+	if (row !== undefined) {
+		const thing = idOf(SwarmKind, row)!;
+		const held = await root.get(SwarmKind.contract, { workspace, thing });
+		const now = withTicks(held, "read")!.swarm.value;
+		if (now.approved && now.revision === revision && now.finished === undefined)
+			await send(workspace, thing, id, approvedText(thing), root);
+	}
+	await (await root.get(Untold, {})).drop({ id }, root);
+}
+
 export default defineFacet((host) => {
+	serveUntold(host);
+	contribute(host, swarmPlugin.id("tell-left"), (self) => {
+		const runtime = self.registry(ServerRuntime);
+		self.onLive(async (live) => {
+			await runtime.value.host.root(async (root) => {
+				const left = Object.entries((await root.get(Untold, {})).approvals.value);
+				await Promise.all(
+					left.map(([id, approval]) =>
+						tellLeft(id, approval, root).catch((error) => {
+							// It stays there for the next start.
+							if (live.abortSignal?.aborted !== true)
+								reportError("swarm: telling an approval left by a stopped server", error, live);
+						}),
+					),
+				);
+			}, live);
+		});
+	});
 	/** The swarms whose coordinator started members on the approval they have. */
 	const startedOn = new Set<SwarmId>();
 	thingServer(host, SwarmKind, {
@@ -149,21 +204,16 @@ export default defineFacet((host) => {
 			};
 			const control = <T>(ctx: Context, act: (root: Call) => Promise<T>) => runtime.value.host.root(act, ctx);
 			const tell = (id: string, text: string, ctx: Context) =>
-				control(ctx, async (root) =>
-					(await root.get(SessionControl, { session: sessionOf(workspace) })).send(
-						{
-							text,
-							author: { kind: "plugin", plugin: swarmPlugin.name, name: "Swarm" },
-							requestId: `${thing}:${id}`,
-							whenBusy: "steer",
-						},
-						root,
-					),
-				);
+				control(ctx, (root) => send(workspace, thing, id, text, root));
+			const untold = self.get(Untold, {});
 
 			return {
 				swarm: () => state.value,
 				approve: async ({ revision }, ctx) => {
+					// An id per approval: one given again after it was taken back is no repeat.
+					const id = `approved:${uuidv7()}`;
+					const drop = () => control(BACKGROUND_CONTEXT, (root) => untold.drop({ id }, root));
+					await untold.put({ id, approval: { swarm: thing, workspace, revision } }, ctx);
 					const given = await change(ctx, (now) => {
 						sameRevision(now, revision);
 						unfinishedOnly(now);
@@ -171,10 +221,14 @@ export default defineFacet((host) => {
 						now.approved = true;
 						startedOn.delete(thing);
 						return true;
+					}).catch(async (error) => {
+						await drop();
+						throw error;
 					});
-					if (!given) return null;
-					// An id per approval: one given again after it was taken back is no repeat.
-					const id = `approved:${uuidv7()}`;
+					if (!given) {
+						await drop();
+						return null;
+					}
 					try {
 						// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.
 						const told = () => tell(id, approvedText(thing), BACKGROUND_CONTEXT);
@@ -193,8 +247,12 @@ export default defineFacet((host) => {
 								return now.approved;
 							}),
 						);
-						if (!stands) throw error;
+						if (!stands) {
+							await drop();
+							throw error;
+						}
 					}
+					await drop();
 					return null;
 				},
 				edit: async ({ revision, plan }, ctx) => {

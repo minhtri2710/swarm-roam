@@ -24,6 +24,7 @@
 - **Edit plan** keeps what you typed when the agent changes the plan meanwhile; saving then tells you so.
 - The graph's arrows point the right way with more than ten members too.
 - An approval given again after it was taken back reaches the coordinator.
+- An approval that a restart of Pi cut off before the coordinator was told reaches it once Pi runs again.
 - An approval stays once members started on it, so that **Stop members** is there for them.
 
 ## [0.3.0]

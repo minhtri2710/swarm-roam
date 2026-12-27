@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentConversation, AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	callAnswer,
 	ids,
@@ -147,6 +147,61 @@ it("starts the members once a person approves, and tells the coordinator of a st
 	});
 	assert.deepEqual(t.errors, []);
 });
+
+for (const point of ["before", "after"] as const)
+	it(`tells the coordinator once of an approval that a restart cut off right ${point} the send`, async () => {
+		session = await planning(PLAN);
+		const reached = Promise.withResolvers<void>();
+		const swarm = await asOwner(async (ctx) => {
+			const send = withTicks(await mainOf(ctx), "send")!;
+			await send.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, ctx);
+			await told("Planned.", ctx);
+			return swarmOf(ctx).then((ref) => withTicks(ref, "read")!.swarm.value);
+		});
+		// The server stops after it saved the approval: no answer to the send comes back.
+		const host = t.host as { root: (act: (ctx: Call) => unknown, ...rest: unknown[]) => unknown };
+		const run = host.root.bind(host);
+		host.root = (act, ...rest) =>
+			run(
+				(ctx) => {
+					const get = ctx.get.bind(ctx) as (...args: unknown[]) => unknown;
+					// By name: the server loads modules of its own.
+					const instead = async (contract: { name?: string }, ...args: unknown[]) => {
+						const got = await get(contract, ...args);
+						if (contract.name !== SessionControl.name) return got;
+						const control = got as { send: (...args: unknown[]) => Promise<unknown> };
+						return {
+							send: async (...args: unknown[]) => {
+								if (point === "after") await control.send(...args);
+								reached.resolve();
+								return new Promise(() => {});
+							},
+						};
+					};
+					return act(Object.assign(ctx, { get: instead }));
+				},
+				...rest,
+			);
+		const approving = asOwner(async (ctx) =>
+			withTicks(await swarmOf(ctx), "decide")!.approve({ revision: swarm.revision }, ctx),
+		).catch(() => {});
+		await reached.promise;
+		t = await t.restart(context);
+		await approving;
+		const heard = () =>
+			asOwner(async (ctx) => {
+				await told("A person approved the plan", ctx);
+				const { swarm: now } = withTicks(await swarmOf(ctx), "read")!;
+				await until(now, ({ members }) => members.every(({ started }) => started), within("the start", ctx));
+				await told("Done.", ctx);
+				const { view } = withTicks(await mainOf(ctx), "read")!;
+				return JSON.stringify(view.value).split("A person approved the plan").length - 1;
+			});
+		assert.equal(await heard(), 1);
+		t = await t.restart(context);
+		await sleep(2000);
+		assert.equal(await heard(), 1);
+	});
 
 it("stops the members and nobody else, whomever the caller names, also when they leave meanwhile", async () => {
 	const log = join(dir, "log");
