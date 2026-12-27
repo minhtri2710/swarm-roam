@@ -127,15 +127,19 @@ async function maySend(workspace: WorkspaceId, ctx: Call): Promise<void> {
 		throw forbidden("You may not write to this session's agent", { message: messages.message("mayNotSend") });
 }
 
-/** Tells the coordinator that a person stopped the swarm, then stops its members. */
-async function stopMembers(workspace: WorkspaceId, thing: SwarmId, now: SwarmState, root: Call): Promise<void> {
+/** Carries out stop `id`: tells the coordinator, then stops the members, unless a person approved again meanwhile. */
+async function stopMembers(id: string, stop: Stop, thing: SwarmId, now: SwarmState, root: Call): Promise<void> {
+	const { workspace, revision } = stop;
 	// The coordinator first: a member's stop is reported to it, and it must know why.
-	const told = await Promise.allSettled([send(workspace, thing, `stopped:${now.revision}`, stoppedText(thing), root)]);
+	const told = await Promise.allSettled([send(workspace, thing, `stopped:${revision}`, stoppedText(thing), root)]);
 	const session = await root.get(SessionControl, { session: sessionOf(workspace) });
 	const agent = idOf(AgentKind, (await shown(workspace, AgentKind.name, root)).at(-1)!)!;
 	const { subagents } = withTicks(await root.get(AgentKind.contract, { workspace, thing: agent }), "read")!;
+	const { rows } = await until(subagents, () => true, root);
+	// An approval drops it.
+	if ((await root.get(Unstopped, {})).stops.value[id] === undefined) return;
 	const stopped = await Promise.allSettled(
-		(await until(subagents, () => true, root)).rows
+		rows
 			.filter(({ name }) => now.members.some((member) => member.started && member.name === name))
 			.map(({ conversation }) => session.stop({ conversation }, root)),
 	);
@@ -173,13 +177,14 @@ async function tellLeft(id: string, { swarm, workspace, revision }: Approval, ro
 	await (await root.get(Untold, {})).drop({ id }, root);
 }
 
-/** Carries out a stop that a server left when it stopped, unless it was never saved or the swarm moved on since. */
-async function stopLeft(id: string, { swarm, workspace, revision }: Stop, root: Call): Promise<void> {
-	const found = await stateOf(workspace, swarm, root);
+/** Carries out a stop that a server left when it stopped, unless it was never saved or a person approved since. */
+async function stopLeft(id: string, stop: Stop, root: Call): Promise<void> {
+	const found = await stateOf(stop.workspace, stop.swarm, root);
 	if (found !== undefined) {
 		const { thing, now } = found;
-		if (!now.approved && now.revision === revision && now.finished === undefined)
-			await stopMembers(workspace, thing, now, root);
+		// A changed plan has a higher revision, and approves nothing.
+		if (!now.approved && now.revision >= stop.revision && now.finished === undefined)
+			await stopMembers(id, stop, thing, now, root);
 	}
 	await (await root.get(Unstopped, {})).drop({ id }, root);
 }
@@ -281,6 +286,7 @@ export default defineFacet((host) => {
 					// An id per approval: one given again after it was taken back is no repeat.
 					const id = `approved:${uuidv7()}`;
 					const drop = () => control(BACKGROUND_CONTEXT, (root) => untold.drop({ id }, root));
+					let over: [string, Stop][] = [];
 					const waits = (now: SwarmState) => {
 						sameRevision(now, revision);
 						unfinishedOnly(now);
@@ -300,6 +306,13 @@ export default defineFacet((host) => {
 							throw error;
 						});
 						if (!saved) await drop();
+						else {
+							// The stops saved before it: they must stop nobody who works on this approval.
+							over = Object.entries(unstopped.stops.value).filter(
+								([, stop]) => stop.swarm === thing && stop.revision <= revision,
+							);
+							for (const [left] of over) await unstopped.drop({ id: left }, ctx);
+						}
 						return saved;
 					};
 					const mine = (saving.get(thing) ?? Promise.resolve()).catch(() => {}).then(save);
@@ -320,13 +333,16 @@ export default defineFacet((host) => {
 					} catch (error) {
 						// The coordinator heard nothing, so the button must stay. Unless it started members, having read the
 						// approval: they need Stop.
-						const stands = await control(BACKGROUND_CONTEXT, (root) =>
-							change(root, (now) => {
+						const stands = await control(BACKGROUND_CONTEXT, async (root) => {
+							// Before the approval is taken back: its stops count again.
+							if (!startedOn.has(thing))
+								for (const [left, stop] of over) await unstopped.put({ id: left, stop }, root);
+							return change(root, (now) => {
 								if (now.revision !== revision) return false;
 								now.approved = startedOn.has(thing);
 								return now.approved;
-							}),
-						);
+							});
+						});
 						if (!stands) {
 							await drop();
 							throw error;
@@ -367,7 +383,8 @@ export default defineFacet((host) => {
 							throw error;
 						});
 						// One that fails keeps its entry for the next start.
-						await stopMembers(workspace, thing, stopped, root);
+						const { revision } = stopped;
+						await stopMembers(id, { swarm: thing, workspace, revision }, thing, stopped, root);
 						await unstopped.drop({ id }, root);
 					});
 					return null;

@@ -226,8 +226,20 @@ function silence(): Promise<void> {
 	return reached.promise;
 }
 
-/** A swarm whose member logs a line each second, on a server that stops right after it saved a person's Stop. */
-async function stopCutOff(log: string, start: () => Promise<TestServer>) {
+/** Changes the plan's goal as a person does, which takes an approval back. */
+const editGoal = (goal: string) =>
+	asOwner(async (ctx) => {
+		const ref = await swarmOf(ctx);
+		const { revision, members } = withTicks(ref, "read")!.swarm.value;
+		const plan = { goal, members: members.map(({ started: _, branch: __, ...member }) => member) };
+		await withTicks(ref, "decide")!.edit({ revision, plan }, ctx);
+	});
+
+/**
+ * A swarm whose member logs a line each second, on a server that stops right after it saved a person's Stop, and after
+ * `meanwhile`.
+ */
+async function stopCutOff(log: string, start: () => Promise<TestServer>, meanwhile = async () => {}) {
 	const logged = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0);
 	const step = callAnswer("codemode", { code: `await tools.bash({ command: "echo step >> '${log}'; sleep 1" });` });
 	const model = await modelOf(Array.from({ length: 60 }, () => step));
@@ -246,6 +258,7 @@ async function stopCutOff(log: string, start: () => Promise<TestServer>) {
 		withTicks(await swarmOf(ctx), "decide")!.stop({ conversations: [] }, ctx),
 	).catch(() => {});
 	await reached;
+	await meanwhile();
 	t = await start();
 	await stopping;
 	return logged;
@@ -271,6 +284,46 @@ it("carries out a stop that a restart cut off, and tells the coordinator once", 
 	assert.equal(logged(), steps);
 });
 
+it("carries out a stop that a restart cut off also when the plan was changed since", async () => {
+	const logged = await stopCutOff(
+		join(dir, "edited"),
+		() => t.restart(context),
+		() => editGoal("Check again"),
+	);
+	await asOwner((ctx) => told("A person stopped the members", ctx));
+	await sleep(1500);
+	const steps = logged();
+	await sleep(4000);
+	assert.equal(logged(), steps, "the member works on");
+	assert.equal(await times("A person stopped the members"), 1);
+});
+
+it("carries out no stop left from before a later approval", async () => {
+	const logged = await stopCutOff(
+		join(dir, "approved"),
+		() => t.restart(context),
+		async () => {
+			const approving = asOwner(async (ctx) => {
+				const ref = await swarmOf(ctx);
+				const { revision } = withTicks(ref, "read")!.swarm.value;
+				await withTicks(ref, "decide")!.approve({ revision }, ctx);
+			});
+			approving.catch(() => {});
+			await asOwner(async (ctx) => {
+				const { swarm } = withTicks(await swarmOf(ctx), "read")!;
+				await until(swarm, ({ approved }) => approved, within("the approval", ctx));
+			});
+			await sleep(300);
+			await editGoal("Check again");
+		},
+	);
+	await sleep(3000);
+	const steps = logged();
+	await sleep(4000);
+	assert.ok(logged() > steps, "the member was stopped");
+	assert.equal(await times("A person stopped the members"), 0);
+});
+
 /** The last version that knows no saved stop. */
 const BEFORE_STOPS = "e9a6c2b";
 const known = spawnSync("git", ["-C", ROOT, "cat-file", "-e", `${BEFORE_STOPS}^{commit}`]).status === 0;
@@ -282,7 +335,7 @@ it("leaves a stop to be carried out that an older version takes for no approval"
 	execFileSync("tar", ["-x", "-C", old], { input: files });
 	symlinkSync(join(ROOT, "node_modules"), join(old, "node_modules"));
 	const before = t;
-	await stopCutOff(join(dir, "older"), async () => {
+	const logged = await stopCutOff(join(dir, "older"), async () => {
 		await before.stop(context);
 		return testServer({ plugins: [old, TEST_MODEL_PROVIDER], dataDir: before.dataDir }, context);
 	});
@@ -292,6 +345,16 @@ it("leaves a stop to be carried out that an older version takes for no approval"
 	const { approved } = await asOwner(async (ctx) => withTicks(await swarmOf(ctx), "read")!.swarm.value);
 	assert.equal(approved, false);
 	assert.deepEqual(t.errors, []);
+	// The plan is changed there: back on this version the stop still stands.
+	await editGoal("Check again");
+	const { dataDir } = t;
+	await t.stop(context);
+	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], dataDir }, context);
+	await asOwner((ctx) => told("A person stopped the members", ctx));
+	await sleep(1500);
+	const steps = logged();
+	await sleep(4000);
+	assert.equal(logged(), steps, "the member works on");
 });
 
 it("stops the members and nobody else, whomever the caller names, also when they leave meanwhile", async () => {

@@ -41,6 +41,7 @@
 - Cleanup keeps a worktree with untracked files also where git is set not to show them. It had deleted them.
 - Cleanup keeps a worktree with changes git was told not to look at (assume-unchanged, skip-worktree).
 - A worktree git refuses to remove, as one with a submodule, is named with git's reason, and a later cleanup still finds it.
+- A stop that a restart of Pi cut off is carried out also when the plan was changed since; only a later approval ends it.
 
 ## [0.3.0]
 
