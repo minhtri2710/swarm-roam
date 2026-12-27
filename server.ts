@@ -142,7 +142,9 @@ async function tellLeft(id: string, { swarm, workspace, revision }: Approval, ro
 		const thing = idOf(SwarmKind, row)!;
 		const held = await root.get(SwarmKind.contract, { workspace, thing });
 		const now = withTicks(held, "read")!.swarm.value;
-		if (now.approved && now.revision === revision && now.finished === undefined)
+		// Read after the state: an approval saved meanwhile has put its own entry in place of this one, and tells it.
+		const there = (await root.get(Untold, {})).approvals.value[id] !== undefined;
+		if (there && now.approved && now.revision === revision && now.finished === undefined)
 			await send(workspace, thing, id, approvedText(thing), root);
 	}
 	await (await root.get(Untold, {})).drop({ id }, root);
@@ -169,6 +171,8 @@ export default defineFacet((host) => {
 	});
 	/** The swarms whose coordinator started members on the approval they have. */
 	const startedOn = new Set<SwarmId>();
+	/** The approvals being saved, by swarm: the next waits, so that only the one that is saved has an entry. */
+	const saving = new Map<SwarmId, Promise<unknown>>();
 	thingServer(host, SwarmKind, {
 		values: [State],
 		accepts: {
@@ -234,21 +238,33 @@ export default defineFacet((host) => {
 					// An id per approval: one given again after it was taken back is no repeat.
 					const id = `approved:${uuidv7()}`;
 					const drop = () => control(BACKGROUND_CONTEXT, (root) => untold.drop({ id }, root));
-					await untold.put({ id, approval: { swarm: thing, workspace, revision } }, ctx);
-					const given = await change(ctx, (now) => {
+					const waits = (now: SwarmState) => {
 						sameRevision(now, revision);
 						unfinishedOnly(now);
-						if (now.approved) return false;
-						now.approved = true;
-						startedOn.delete(thing);
-						return true;
-					}).catch(async (error) => {
-						await drop();
-						throw error;
-					});
-					if (!given) {
-						await drop();
-						return null;
+						return !now.approved;
+					};
+					const save = async () => {
+						// Before the entry: a press that approves nothing must leave none.
+						if (!ruled(() => waits(state.value.value))) return false;
+						await untold.put({ id, approval: { swarm: thing, workspace, revision } }, ctx);
+						const saved = await change(ctx, (now) => {
+							if (!waits(now)) return false;
+							now.approved = true;
+							startedOn.delete(thing);
+							return true;
+						}).catch(async (error) => {
+							await drop();
+							throw error;
+						});
+						if (!saved) await drop();
+						return saved;
+					};
+					const mine = (saving.get(thing) ?? Promise.resolve()).catch(() => {}).then(save);
+					saving.set(thing, mine);
+					try {
+						if (!(await mine)) return null;
+					} finally {
+						if (saving.get(thing) === mine) saving.delete(thing);
 					}
 					try {
 						// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.

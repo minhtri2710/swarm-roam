@@ -24,7 +24,8 @@
 - **Edit plan** keeps what you typed when the agent changes the plan meanwhile; saving then tells you so.
 - The graph's arrows point the right way with more than ten members too.
 - An approval given again after it was taken back reaches the coordinator.
-- An approval that a restart of Pi cut off before the coordinator was told reaches it once Pi runs again.
+- An approval that a restart of Pi cut off before the coordinator was told reaches it once Pi runs again,
+  and only once: pressing **Approve** again tells it nothing new.
 - An approval stays once members started on it, so that **Stop members** is there for them.
 - A check of one task at the merged commit no longer passes the whole: only a check without a task does, and the board says
   so. A task that fails there still fails it. A commit that had passed before this version stays passed.

@@ -18,6 +18,7 @@ import { ids, type KindServer, kindServer, refused } from "@earendil-works/pi-ro
 import { type Plan, type SwarmId, SwarmKind } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
+import { Untold } from "../src/untold.ts";
 import { readers, SESSIONS } from "./session-access.ts";
 
 type Call = Ctx<PiRoamPrincipal>;
@@ -190,4 +191,76 @@ it("takes no approval of a swarm that lives above the session", async () => {
 		await refused(decide.stop({ conversations: [] }, ctx), "invalid", "noSession");
 		assert.deepEqual([decide.swarm.value.revision, heard.size], [1, 0]);
 	});
+});
+
+/** `presses` presses of Approve on a server that stops at its first call to a session or to drop an entry, then is back. */
+async function cutOff(swarm: SwarmId, presses = 1): Promise<void> {
+	const host = k.host as { root: unknown };
+	const run = host.root;
+	await asPerson(swarm, async (decide, ctx) => {
+		const reached = Promise.withResolvers<void>();
+		host.root = () => {
+			reached.resolve();
+			return new Promise(() => {});
+		};
+		const pressed = Array.from({ length: presses }, () => decide.approve({ revision: 1 }, ctx).catch(() => {}));
+		await Promise.race([reached.promise, Promise.all(pressed)]);
+		await settled();
+		host.root = run;
+	});
+	await back();
+}
+const back = async () => {
+	await k.reload();
+	await settled();
+};
+const leave = (swarm: SwarmId, revision: number) =>
+	k.host.root(async (ctx) => {
+		const approval = { swarm, workspace: place, revision };
+		await (await ctx.get(Untold, {})).put({ id: `left:${swarm}:${revision}`, approval }, ctx);
+	}, context);
+const left = () => k.host.root(async (ctx) => Object.keys((await ctx.get(Untold, {})).approvals.value).length, context);
+const approve = (swarm: SwarmId, revision = 1) => asPerson(swarm, (decide, ctx) => decide.approve({ revision }, ctx));
+
+it("tells an approval that was saved and then cut off, once, however often it was pressed", async () => {
+	const swarm = await k.thingIn(place, "Cut", PLAN);
+	await cutOff(swarm, 2);
+	assert.deepEqual([heard.size, await left()], [1, 0]);
+	await back();
+	assert.equal(heard.size, 1);
+});
+
+it("tells no approval again when a later press of it is cut off", async () => {
+	const swarm = await k.thingIn(place, "Again", PLAN);
+	await approve(swarm);
+	await cutOff(swarm);
+	assert.deepEqual([heard.size, await left()], [1, 0]);
+});
+
+it("tells one approval once when an earlier one was cut off before it was saved", async () => {
+	const swarm = await k.thingIn(place, "Unsaved", PLAN);
+	await leave(swarm, 1);
+	await cutOff(swarm);
+	assert.deepEqual([heard.size, await left()], [1, 0]);
+});
+
+it("tells no approval left of a plan that waits, changed, was stopped or is finished", async () => {
+	const waits = await k.thingIn(place, "Waits", PLAN);
+	const changed = await k.thingIn(place, "Changed", PLAN);
+	const stopped = await k.thingIn(place, "Stopped", PLAN);
+	const finished = await k.thingIn(place, "Finished", PLAN);
+	for (const swarm of [changed, stopped, finished]) await approve(swarm);
+	await asPerson(changed, (decide, ctx) => decide.edit({ revision: 1, plan: { ...PLAN, goal: "Another" } }, ctx));
+	await approve(changed, 2);
+	await asPerson(stopped, (decide, ctx) => decide.stop({ conversations: [] }, ctx).catch(() => {}));
+	await k.holding({ kind: "worker", session }, place, finished, (ref, ctx) =>
+		withTicks(ref as Ref, "work")!.finish({ summary: "Done" }, ctx),
+	);
+	const before = heard.size;
+	await leave(waits, 1);
+	await leave(changed, 1);
+	await leave(stopped, 2);
+	await leave(finished, 1);
+	await back();
+	assert.deepEqual([heard.size, await left()], [before, 0]);
 });
