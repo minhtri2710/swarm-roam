@@ -6,7 +6,7 @@ import { ErrorLine, type ThingViewProps, useAction, useMessages } from "@earendi
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { SubagentPane } from "@earendil-works/pi-roam/v1/web/subagents";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Bee, type BeeState, beeOf, coordinatorBee } from "./bee.tsx";
 import styles from "./board.module.css";
 import {
@@ -38,10 +38,15 @@ export function Board({ held, workspace }: Props) {
 	const subagents = session?.subagents.rows ?? [];
 	const side = useSessionSide();
 	const [editing, setEditing] = useState(false);
+	const [edited, setEdited] = useState(false);
+	const stateLine = useRef<HTMLParagraphElement>(null);
 	const [picked, setPicked] = useState<string>();
 	const decide = swarm.finished === undefined ? held.can.decide : undefined;
-	if (editing && decide !== undefined)
-		return <PlanForm decide={decide} onDone={() => setEditing(false)} swarm={swarm} />;
+	const edit = (on: boolean) => {
+		setEditing(on);
+		setEdited(!on);
+	};
+	if (editing && decide !== undefined) return <PlanForm decide={decide} onDone={() => edit(false)} swarm={swarm} />;
 
 	const main = session?.conversations.rows.find(({ conversation }) => conversation === session.main);
 	const rowOf = (name: string) =>
@@ -58,6 +63,7 @@ export function Board({ held, workspace }: Props) {
 		};
 	};
 	const draft = !swarm.approved && swarm.finished === undefined;
+	const working = swarm.members.some(({ name }) => rowOf(name)?.run.kind === "busy");
 	const left = LEFT.flatMap((status) => swarm.tasks.filter((task) => task.status === status));
 	const done = swarm.tasks.filter(({ status }) => status === "done");
 	return (
@@ -66,12 +72,24 @@ export function Board({ held, workspace }: Props) {
 				<Bee crowned large state={bee(COORDINATOR).state} />
 				<Stack gap="small">
 					<Fold lines={3} text={swarm.goal} />
-					<Text className={styles.faded} data-swarm-state="">
-						{swarm.finished !== undefined ? t("finished") : swarm.approved ? t("running") : t("draft")}
+					<Text className={styles.faded} data-swarm-state="" ref={stateLine} tabIndex={-1}>
+						{swarm.finished !== undefined
+							? t("finished")
+							: swarm.approved
+								? t("running")
+								: t(working ? "draftWorking" : "draft")}
 					</Text>
 					{swarm.finished === undefined ? null : <Fold lines={3} text={swarm.finished} />}
 					{decide === undefined ? null : (
-						<Actions decide={decide} onEdit={() => setEditing(true)} subagents={subagents} swarm={swarm} />
+						<Actions
+							decide={decide}
+							edited={edited}
+							onEdit={() => edit(true)}
+							onGone={() => stateLine.current?.focus()}
+							subagents={subagents}
+							swarm={swarm}
+							working={working}
+						/>
 					)}
 				</Stack>
 			</div>
@@ -246,39 +264,56 @@ function Actions({
 	swarm,
 	decide,
 	subagents,
+	working,
+	edited,
 	onEdit,
+	onGone,
 }: {
 	readonly swarm: SwarmState;
 	readonly decide: Decide;
 	readonly subagents: readonly SubagentRow[];
+	/** Whether a member works now, also while the plan waits for approval. */
+	readonly working: boolean;
+	/** The plan's form was just closed: the keyboard goes on from the button that opened it. */
+	readonly edited: boolean;
 	readonly onEdit: () => void;
+	/** The button pressed last is gone, and the keyboard's place with it. */
+	readonly onGone: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(decide);
 	const { revision } = swarm;
+	const pressed = useRef<HTMLElement>(null);
+	const press = (step: Parameters<typeof action.run>[0]) => (event: MouseEvent<HTMLElement>) => {
+		pressed.current = event.currentTarget;
+		void action.run(step);
+	};
+	useLayoutEffect(() => {
+		if (pressed.current === null || pressed.current.isConnected) return;
+		pressed.current = null;
+		if (document.activeElement === document.body) onGone();
+	});
 	const conversations = subagents
 		.filter(({ name }) => swarm.members.some((member) => member.started && member.name === name))
 		.map(({ conversation }) => conversation);
 	return (
 		<>
 			<div className={styles.actions}>
-				{swarm.approved ? (
+				{swarm.approved ? null : (
+					<Button onClick={press((ctx) => decide.approve({ revision }, ctx))} pending={action.pending}>
+						{t("approve")}
+					</Button>
+				)}
+				{swarm.approved || working ? (
 					<Button
 						hierarchy="secondary"
-						onClick={() => void action.run((ctx) => decide.stop({ conversations }, ctx))}
+						onClick={press((ctx) => decide.stop({ conversations }, ctx))}
 						pending={action.pending}
 					>
 						{t("stop")}
 					</Button>
-				) : (
-					<Button
-						onClick={() => void action.run((ctx) => decide.approve({ revision }, ctx))}
-						pending={action.pending}
-					>
-						{t("approve")}
-					</Button>
-				)}
-				<Button disabled={action.pending} hierarchy="tertiary" onClick={onEdit}>
+				) : null}
+				<Button autoFocus={edited} disabled={action.pending} hierarchy="tertiary" onClick={onEdit}>
 					{t("edit")}
 				</Button>
 			</div>
@@ -311,12 +346,12 @@ function PlanForm({
 		if (saved.kind === "done") onDone();
 	};
 	return (
-		<Stack className={styles.board} gap="medium" data-swarm-plan="">
+		<Stack align="stretch" className={styles.board} data-swarm-plan="" gap="medium">
 			<ControlAndLabel label={t("goal")}>
-				<TextArea onValueChange={setGoal} value={goal} />
+				<TextArea autoFocus onValueChange={setGoal} value={goal} />
 			</ControlAndLabel>
 			{members.map(({ name, brief, worktree, verifier, started }) => (
-				<Stack gap="small" key={name}>
+				<Stack align="stretch" gap="small" key={name}>
 					<ControlAndLabel label={t("briefOf", name)}>
 						<TextArea
 							disabled={started}
@@ -329,7 +364,7 @@ function PlanForm({
 						<div className={styles.actions}>
 							{verifier ? null : (
 								// biome-ignore lint/a11y/noLabelWithoutControl: the checkbox inside is the control
-								<label className={styles.actions}>
+								<label className={`${styles.actions} ${styles.check}`}>
 									<Checkbox.Root
 										checked={worktree ?? false}
 										onCheckedChange={(checked) => change(name, { worktree: checked })}
@@ -350,6 +385,7 @@ function PlanForm({
 					)}
 				</Stack>
 			))}
+			<ErrorLine text={action.error} />
 			<div className={styles.actions}>
 				<Button
 					disabled={goal.trim() === "" || members.some(({ brief }) => brief.trim() === "")}
@@ -362,7 +398,6 @@ function PlanForm({
 					{t("cancel")}
 				</Button>
 			</div>
-			<ErrorLine text={action.error} />
 		</Stack>
 	);
 }

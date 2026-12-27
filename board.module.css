@@ -162,3 +162,15 @@
 	overflow: auto;
 	white-space: pre-wrap;
 }
+
+/* The room a finger needs. A name keeps its line's height: the bee beside it opens the same. */
+@media (pointer: coarse) {
+	.board button:not(.opener),
+	.check {
+		min-block-size: 44px;
+	}
+
+	.board summary {
+		padding-block: calc((44px - 1lh) / 2);
+	}
+}

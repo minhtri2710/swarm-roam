@@ -22,6 +22,7 @@ export const messages = swarmPlugin.messages({
 		mayNotSend: "You may not write to this session's agent.",
 		goal: "Goal",
 		draft: "Waiting for your approval",
+		draftWorking: "Waiting for your approval. Members still work.",
 		running: "Approved",
 		finished: "Finished",
 		approve: "Approve and start",

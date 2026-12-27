@@ -4,6 +4,10 @@
 
 - The board shows the tasks that are not done without a press: blocked, then in progress, then open. The done ones are
   folded below them. The newest post comes first.
+- **Stop members** is also there while a changed plan waits for approval and members still work.
+- **Edit plan** has fields as wide as the page, and says above **Save plan** why a save was refused.
+- The keyboard goes on where it was: into the plan's form, back to **Edit plan**, and to the state after an approval.
+- On a touch screen the board's buttons are at least 44 pixels high.
 - New: a member of a plan can have a level (easy, medium, hard) instead of a model. Its model comes from the Utils
   plugin's levels when it starts; without one it runs on the session's model, as before.
 - Going back to an older version: once that meets one swarm saved by this one, it refuses all swarms, new ones too.

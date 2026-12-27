@@ -10,14 +10,26 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { caseServer, ids, owner, testModelProvider, within } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, caseServer, ids, owner, testModelProvider, within } from "@earendil-works/pi-roam/v1/testing";
 import { type SwarmId, SwarmKind } from "../contract.ts";
 
-/** A session in `team` whose agent answered a first message, as one that planned a swarm has. */
-export async function talkedIn(team: WorkspaceId): Promise<WorkspaceId> {
+/** The agent starts subagent `name`; that one is given the same script, may start none, and works on. */
+const starts = (name: string) =>
+	callAnswer("codemode", {
+		code: `if ("pi__subagents__tools__spawn" in tools)
+	await tools.pi__subagents__tools__spawn({ name: "${name}", task: "Work", tools: ["codemode", "bash"] });
+else await tools.bash({ command: "sleep 100" });`,
+	});
+
+/**
+ * A session in `team` whose agent answered a first message, as one that planned a swarm has; with `working` that
+ * subagent works until it is stopped.
+ */
+export async function talkedIn(team: WorkspaceId, working?: string): Promise<WorkspaceId> {
 	const server = caseServer();
 	const by = await owner(server, context);
-	const provider = await testModelProvider(server, { workspace: team, by, script: ["Done."] }, context);
+	const script = [...(working === undefined ? [] : [starts(working)]), "Done."];
+	const provider = await testModelProvider(server, { workspace: team, by, script }, context);
 	const model = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
 	return server.host.root(async (ctx) => {
 		const args = {
@@ -34,7 +46,10 @@ export async function talkedIn(team: WorkspaceId): Promise<WorkspaceId> {
 		const author = { kind: "plugin", plugin: ids.plugin("beowulf.swarm"), name: "Test" } as const;
 		const control = await ctx.get(SessionControl, { session: sessionOf(workspace) });
 		await control.send({ text: "Go.", author, requestId: "go", whenBusy: "steer" }, ctx);
-		await until(conversations, ({ rows }) => rows[0]?.run.kind === "idle", within("the first answer", ctx));
+		// By name: a subagent that works may come first in the list.
+		const answered = ({ rows }: { rows: readonly { name: string; run: { kind: string } }[] }) =>
+			rows.some(({ name, run }) => name === "main" && run.kind === "idle");
+		await until(conversations, answered, within("the first answer", ctx));
 		return workspace;
 	}, context);
 }
