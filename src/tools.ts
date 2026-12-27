@@ -313,7 +313,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 				"the result, unproven (why a pass doesn't yet prove a task with parts) and what the coordinator was told.",
 			parameters: obj({
 				swarm: Swarm,
-				task: opt(described(str(), "The task the check is about")),
+				task: opt(described(str(), "The task the check is about; left out, a pass is one of the whole")),
 				commit: opt(described(str(), "A commit or branch; left out, the swarm's merged branch")),
 				verdict: described(oneOf("pass", "fail"), "Your judgement"),
 				summary: described(str({ min: 1, max: 2_000 }), "What you checked and found"),
@@ -370,7 +370,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 			name: "finish",
 			scope: "main",
 			description:
-				"Ends the swarm: every task must be done and, when members had branches, the merged commit checked and passed. Then " +
+				"Ends the swarm: every task must be done and, when members had branches, the merged commit checked and passed without a task. Then " +
 				"tell the person which branch holds the result, stop the members and call cleanup.",
 			parameters: obj({
 				swarm: Swarm,

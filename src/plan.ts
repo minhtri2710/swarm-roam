@@ -64,6 +64,6 @@ export function unfinished(state: SwarmState): string | undefined {
 	if (state.members.every(({ started, worktree }) => !started || !worktree)) return undefined;
 	if (state.integration === undefined) return "The members' branches are not merged: call integrate";
 	if (!state.integration.verdict?.pass)
-		return `The merged commit ${state.integration.sha.slice(0, 12)} has no passed check: the verifier must check it`;
+		return `The merged commit ${state.integration.sha.slice(0, 12)} has no passed check of its own: the verifier must check it without a task`;
 	return undefined;
 }

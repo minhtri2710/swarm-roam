@@ -218,6 +218,13 @@ return { results };`,
 	);
 	await main('await tools.pi__subagents__tools__send({ to: "vera", message: "Check the merged commit" });');
 	const { results } = await checked;
+	assert.match(await refused(`await ${T}finish({ swarm: "${swarm}", summary: "x" })`), /check it without a task/);
+	const whole = queued<{ result: { pass: boolean } }>(
+		"vera",
+		`return await ${T}check({ swarm: "${swarm}", verdict: "pass", summary: "all there", commands: ["grep hi ann.txt"] });`,
+	);
+	await main('await tools.pi__subagents__tools__send({ to: "vera", message: "Check the whole" });');
+	assert.equal((await whole).result.pass, true);
 	assert.deepEqual(
 		results.map(({ result }) => [result.pass, result.exitCode]),
 		[
@@ -319,9 +326,15 @@ return await ${T}cleanup({ swarm: "${swarm}" });`,
 			[2, "coordinator", "vera", "Check ann.txt"],
 			[3, "coordinator", "", `Merged into ${integration!.branch} at ${at}`],
 			[4, "vera", "ann", `Check of file failed at ${at}: $ exit 4`],
-			[5, "vera", "ann", `Check of file passed at ${at}: read it`],
-			[6, "vera", "coordinator,ann", "@Ann looks good, @coordinator"],
-			[7, "coordinator", "", "Finished: ann.txt is there"],
+			[
+				5,
+				"vera",
+				"ann",
+				`Check of file passed at ${at}: read it. The merged commit as a whole still needs its own check, without a task`,
+			],
+			[6, "vera", "coordinator", `Check of the merged commit passed at ${at}: all there`],
+			[7, "vera", "coordinator,ann", "@Ann looks good, @coordinator"],
+			[8, "coordinator", "", "Finished: ann.txt is there"],
 		],
 	);
 	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);

@@ -39,6 +39,8 @@ it("says a check in one line", () => {
 it("loads a swarm version 2 stored as it is", async () => {
 	const old: SwarmStateV2 = {
 		...{ revision: 2, goal: "Ship", members, approved: true, tasks: [] },
+		// Passed before only a check of the whole did that.
+		integration: { branch: "b", sha: "s", verdict: { sha: "s", pass: true, by: "vera", at: 5 } },
 		notes: [{ n: 7, by: "ann", to: ["vera"], at: 5, text: "@vera please look" }],
 	};
 	assert.deepEqual(await reloaded(SwarmKindV3, 2, SwarmStateV2, old), old);

@@ -18,7 +18,7 @@ ${START(swarms.at(-1)!)}
 It is safe to run again: it gives only members that have no subagent. Then end your turn; their answers reach you as messages.
 3. Keep the work in tasks, each owned by one member, with after for order and parent for parts. Members set the status of their own.
 4. Message, wait for and stop members with the subagent tools (pi__subagents__tools), by their names.
-5. Members with a worktree commit on their own branch. Merge the branches with integrate, and have the verifier check the merged commit. Never merge into the person's branch yourself: say which branch holds the result.
+5. Members with a worktree commit on their own branch. Merge the branches with integrate, and have the verifier check the merged commit as a whole, without a task: a task's pass there is not enough. Never merge into the person's branch yourself: say which branch holds the result.
 6. When a task failed on two commits, change course instead of asking for the same again. When a repair round failed, stop and ask the person.
 7. Call finish once every task is done and the merged commit passed; then stop the members and call cleanup.`;
 
@@ -31,7 +31,7 @@ export const stoppedText = (swarm: ThingId) =>
 /** A member's first message. */
 export function memberTask(swarm: ThingId, goal: string, member: Member): string {
 	const where = member.verifier
-		? `You are the verifier. You edit nothing and trust no report: judge only the commit you are pointed to, against what the brief says. Record each judgement with ${tool("check")}({ swarm, task, commit, verdict, summary, commands }): it runs the commands with your bash tool in a clean checkout, and a pass needs commands. When a task made of parts fails, name the faulty ones in failedParts. If you have nothing to check yet, say so and end your turn.`
+		? `You are the verifier. You edit nothing and trust no report: judge only the commit you are pointed to, against what the brief says. Record each judgement with ${tool("check")}({ swarm, task, commit, verdict, summary, commands }): it runs the commands with your bash tool in a clean checkout, and a pass needs commands. Check a merged commit once more without task: only that passes the whole. When a task made of parts fails, name the faulty ones in failedParts. If you have nothing to check yet, say so and end your turn.`
 		: member.branch !== undefined
 			? `You work in your own git worktree on branch ${member.branch}. Commit your work there: only commits are merged. Dependencies may need an install. Don't switch branches, push, or touch other checkouts.`
 			: "You share the folder with others: change only what your brief gives you, and commit nothing unless it says so.";

@@ -45,7 +45,8 @@ member runs on the session's model, and the agent is told so.
 - After two failed commits on a task, the agent is told to change course.
 - A task split into parts is done only when the parts are done and a check of the merged whole passed. If the whole
   fails, the faulty parts go back once; the next failure goes to you.
-- The swarm is finished only when every task is done and the merged commit passed.
+- The swarm is finished only when every task is done and the merged commit passed a check of its own: a task that passes
+  there does not pass the whole.
 - Branches are merged in a worktree of their own, all or none. Your checkout and branches are never touched.
 - Cleanup keeps every worktree with uncommitted or ignored files (besides `node_modules`) and every unmerged branch, and
   says why.

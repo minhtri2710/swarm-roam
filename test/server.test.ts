@@ -95,6 +95,27 @@ it("proves a task with parts only at the commit merged last, also when it was me
 	assert.equal(await checked("new", "new"), true);
 });
 
+it("passes the merged commit only on a check of the whole, not on one of a task", async () => {
+	const swarm = await k.thingIn(place, "Whole", PLAN);
+	const checked = async (pass: boolean, task?: string) => {
+		const { integration, notes } = await asAgents(swarm, (work, ctx) => {
+			const verdict = { sha: "new", pass, by: "vera", at: Date.now() };
+			return work.judge({ verdict, since: Date.now(), head: "new", ...(task === undefined ? {} : { task }) }, ctx);
+		});
+		return [integration!.verdict?.pass, /still needs its own check/.test(notes.at(-1)!.text)];
+	};
+	await asAgents(swarm, async (work, ctx) => {
+		await work.setTasks({ items: [{ id: "a", title: "A", owner: "vera" }], by: "coordinator" }, ctx);
+		await work.integrated({ branch: "b", sha: "new" }, ctx);
+	});
+	assert.deepEqual(await checked(true, "a"), [undefined, true], "a task passed");
+	assert.deepEqual(await checked(false), [false, false]);
+	assert.deepEqual(await checked(true, "a"), [false, true], "a task passed after the whole failed");
+	assert.deepEqual(await checked(true), [true, false]);
+	assert.deepEqual(await checked(true, "a"), [true, false], "a task passed after the whole did");
+	assert.deepEqual(await checked(false, "a"), [false, false], "a task failed there");
+});
+
 /** Calls `swarm` as a person who may decide. */
 const asPerson = async <T>(swarm: SwarmId, act: (decide: Decide, ctx: Call) => Promise<T>): Promise<T> =>
 	k.holding(await k.person("Ann"), place, swarm, async (ref, ctx) =>

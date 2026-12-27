@@ -53,6 +53,7 @@ const SettingsValue = swarmPlugin.thingValue(SettingsKind, "choices", {
 	empty: FIRST_SETTINGS,
 });
 
+const WHOLE_UNCHECKED = ". The merged commit as a whole still needs its own check, without a task";
 const ALONE = "Approved without a person, as the settings say";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -344,7 +345,9 @@ export default defineFacet((host) => {
 						unfinishedOnly(now);
 						const merged =
 							now.integration !== undefined && now.integration.sha === verdict.sha && head === verdict.sha;
-						if (merged) now.integration!.verdict = verdict;
+						// A task's pass says nothing of the rest; its fail does.
+						if (merged && (task === undefined || !verdict.pass)) now.integration!.verdict = verdict;
+						const whole = merged && !now.integration!.verdict?.pass && verdict.pass ? WHOLE_UNCHECKED : "";
 						const owner = now.tasks.find(({ id }) => id === task)?.owner ?? COORDINATOR;
 						post(
 							now,
