@@ -36,6 +36,7 @@
 - A start that can't make one member's worktree removes those it had made for the others.
 - Cleanup keeps the worktree of a member that still works, and names it.
 - Cleanup works where git is set to show signatures in its log.
+- Cleanup keeps a worktree with untracked files also where git is set not to show them. It had deleted them.
 
 ## [0.3.0]
 

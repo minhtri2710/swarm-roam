@@ -210,7 +210,7 @@ export class Repo {
 	}
 
 	async uncommitted(path: string): Promise<boolean> {
-		return (await this.git(path, "status", "--porcelain")) !== "";
+		return (await this.git(path, "status", "--porcelain", "--untracked-files=normal")) !== "";
 	}
 
 	/**

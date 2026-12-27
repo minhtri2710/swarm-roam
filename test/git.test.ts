@@ -228,3 +228,11 @@ it("removes a worktree also where git shows signatures in its log", async () => 
 	assert.equal(await repo.remove(path), undefined);
 	assert.equal(existsSync(path), false);
 });
+
+it("keeps a worktree with untracked files also where git is set not to show them", async () => {
+	const { path } = await member("ann");
+	git(dir, "config", "status.showUntrackedFiles", "no");
+	writeFileSync(join(path, "new.txt"), "x");
+	assert.match((await repo.remove(path)) ?? "", /uncommitted/);
+	assert.ok(existsSync(join(path, "new.txt")));
+});
