@@ -33,6 +33,7 @@
 - **Stop members** also holds back members that a start still under way had not spawned yet: they wait until you approve
   again. Telling the agent to go on is not enough for those.
 - A start that can't make one member's worktree removes those it had made for the others.
+- Cleanup keeps the worktree of a member that still works, and names it.
 
 ## [0.3.0]
 

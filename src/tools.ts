@@ -14,8 +14,8 @@ import {
 	str,
 	type Workspace,
 } from "@earendil-works/pi-roam/v1";
-import { conversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { chord, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
+import { type ConversationKey, conversationId, conversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { chord, LiveDoc, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
@@ -85,7 +85,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 	const subagents = () => {
 		const now = settings.value;
 		if (!now?.known) throw invalid("args", "This worker has no session's settings yet: try again");
-		const names = new Map<string, string>();
+		const names = new Map<string, ConversationKey>();
 		for (const [key, { name, archived }] of now.conversations) if (name && !archived) names.set(name, key);
 		return { main: now.main, names };
 	};
@@ -397,6 +397,7 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 				inTurn(async () => {
 					const state = await open(swarm, context);
 					const repo = await repoOf(api, context);
+					const { names } = subagents();
 					const paths: string[] = [];
 					const branches: string[] = [];
 					const kept: string[] = [];
@@ -411,6 +412,14 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					};
 					for (const { name, path, branch } of state.members) {
 						if (members !== undefined && !members.includes(name)) continue;
+						const key = names.get(name);
+						if (path !== undefined && key !== undefined) {
+							const live = await api.snapshot(LiveDoc, conversationId(key), context);
+							if (live?.run !== undefined) {
+								kept.push(`${path}: ${name} still works, stop it first`);
+								continue;
+							}
+						}
 						if (path !== undefined) await remove(path);
 						if (branch !== undefined) await drop(branch);
 					}

@@ -590,3 +590,23 @@ it("leaves no worktree behind when a later member's can't be made", async () => 
 	rmSync(join(folder, "second"), { recursive: true });
 	assert.equal((await main<unknown[]>(`return (await ${T}start({ swarm: "${half}" })).spawns`)).length, 3);
 });
+
+it("keeps the worktree of a member that still works", async () => {
+	const members = [
+		{ name: "wes", brief: "Work", worktree: true },
+		{ name: "vic-three", brief: "Check", verifier: true },
+	];
+	const { swarm: busy } = await main<{ swarm: SwarmId }>(
+		`return await ${T}plan(${JSON.stringify({ goal: "G", members })})`,
+	);
+	await asOwner(busy, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	const go = join(dir, ".git/go");
+	const works = queued("wes", `await tools.bash({ command: "until [ -e '${go}' ]; do sleep 0.1; done" }); return {};`);
+	await main(START(busy));
+	const cleanup = `return await ${T}cleanup({ swarm: "${busy}" })`;
+	assert.match((await main<{ kept: string[] }>(cleanup)).kept.join(), /wes still works/);
+	writeFileSync(go, "");
+	await works;
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	assert.deepEqual((await main<{ kept: string[] }>(cleanup)).kept, []);
+});
