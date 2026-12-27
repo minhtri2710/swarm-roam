@@ -19,11 +19,19 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, Gives, ServerRuntime, SessionAccess, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerKey,
+	Gives,
+	ServerRuntime,
+	SessionAccess,
+	serveRequestTypes,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	COORDINATOR,
 	FIRST_SETTINGS,
+	PlanCard,
 	Settings,
 	SettingsKind,
 	type SwarmId,
@@ -189,7 +197,8 @@ async function stopLeft(id: string, stop: Stop, root: Call): Promise<void> {
 	await (await root.get(Unstopped, {})).drop({ id }, root);
 }
 
-export default defineFacet((host) => {
+export default defineFacet((host, facet) => {
+	serveRequestTypes(facet, [PlanCard]);
 	serveUntold(host);
 	serveUnstopped(host);
 	contribute(host, swarmPlugin.id("tell-left"), (self) => {

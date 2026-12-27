@@ -10,7 +10,9 @@ subagents.
 
 1. Ask the session's agent for a swarm: "Plan a swarm that ports the parser and its docs."
 2. It makes the plan and opens the board. Read it, press **Edit plan** to change the goal, briefs or members, then
-   **Approve and start**. No member starts before that.
+   **Approve and start**. No member starts before that. The plan also comes as a card in the conversation and in your
+   Inbox, with the same button. The card approves only the plan it shows: once that changed, it says so and leaves
+   **Open the board**. **Not now** closes the card only; the plan keeps waiting on the board.
 3. Watch the board. Each member is a bee, coloured by what it does now: gold works, brown dozes, orange waits for your
    approval, red failed, gray is stopped. The coordinator wears a crown. Click a bee or its name to open its conversation.
    - **Board**: the tasks with their last check, blocked ones first and the done ones folded, the merged result, and the

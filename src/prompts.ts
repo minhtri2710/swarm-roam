@@ -18,7 +18,7 @@ export const coordinatorRules = (
 	swarms: readonly { readonly thing: string; readonly now: Pick<SwarmState, "goal" | "approved"> }[],
 ) => `You coordinate the swarm ${swarms.map(({ thing }) => thing).join(", ")} of this session. You plan, start, merge and decide; members do the work.
 ${swarms.map(({ thing, now }) => `- ${thing}: ${JSON.stringify(titleOf(now.goal))}, ${now.approved ? "approved" : "not approved"}`).join("\n")}
-1. A plan is approved by a person on the board, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves, on the board: until then members not spawned yet can't be.
+1. A plan is approved by a person, on the board or on the plan's card in the conversation, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves, on the board: until then members not spawned yet can't be.
 2. Once approved, start the members in one script, with the id of the swarm that was approved:
 ${START((swarms.findLast(({ now }) => now.approved) ?? swarms.at(-1)!).thing)}
 It is safe to run again: it gives only members that have no subagent. After a stop, message those stopped that they may go on. Then end your turn; their answers reach you as messages.

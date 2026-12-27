@@ -36,6 +36,7 @@ import {
 	TaskItem,
 	Verdict,
 } from "../contract.ts";
+import type { PlanCards } from "./cards.ts";
 import { Repo } from "./git.ts";
 import { levelModel, unused } from "./levels.ts";
 import { memberTask } from "./prompts.ts";
@@ -77,8 +78,12 @@ function oneAtATime() {
 }
 const inTurn = oneAtATime();
 
-/** `auto`: whether plans need no person. `waiting`: the session's swarms that wait for one. */
-type Approval = { readonly auto: () => boolean; readonly waiting: () => readonly string[] };
+/** `auto`: whether plans need no person. `waiting`: the session's swarms that wait for one. `cards`: how one is asked. */
+type Approval = {
+	readonly auto: () => boolean;
+	readonly waiting: () => readonly string[];
+	readonly cards: PlanCards;
+};
 
 export function swarmTools(here: Reference<typeof Workspace>, settings: Settings, approval: Approval) {
 	/** The session's subagents by name, those not archived. */
@@ -119,10 +124,13 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 				),
 			}),
 			structuredOutputSchema: obj({ swarm: str(), approved: bool() }),
-			execute: async ({ swarm, goal, members }, _api, context) => {
+			execute: async ({ swarm, goal, members }, api, context) => {
 				const plan: Static<typeof Plan> = { goal, members };
-				const planned = async (id: SwarmId) =>
-					answered({ swarm: id as string, approved: (await open(id, context)).approved });
+				const planned = async (id: SwarmId) => {
+					const now = await open(id, context);
+					if (!now.approved) await approval.cards.raise(id, now, api, context);
+					return answered({ swarm: id as string, approved: now.approved });
+				};
 				if (swarm !== undefined) {
 					// Another swarm that waits for a person, a stopped one too, is not gone around. A new one is approved as it
 					// is made, by the server.

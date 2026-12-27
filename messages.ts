@@ -68,5 +68,12 @@ export const messages = swarmPlugin.messages({
 		posts: (from: string, to: string, count: number) =>
 			`@${from} → @${to}: ${count} ${count === 1 ? "post" : "posts"}`,
 		noLines: "Nobody has posted to anyone yet.",
+		cardTitle: "Swarm plan",
+		cardOpen: "Open the board",
+		cardNotNow: "Not now",
+		cardChanged: "The plan changed. Read it on the board.",
+		cardGone: "This swarm can't be reached any more.",
+		cardFailed: "The card could not be closed. Try again.",
+		cardClosed: "Only the card is closed. The board still has the plan.",
 	},
 });

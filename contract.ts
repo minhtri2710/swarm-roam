@@ -202,6 +202,25 @@ export const SwarmKind = SwarmKindV3.evolve(
 
 export type SwarmId = IdOf<typeof SwarmKind>;
 
+/** The answers of a plan's card, as Pi's own card shows them. Neither does anything to the swarm. */
+export const CARD_ANSWERS = { approved: "Approved", notNow: "Not now" } as const;
+
+/** A plan that waits, as a card in the conversation and the Inbox. Its button approves on the swarm itself. */
+export const PlanCard = swarmPlugin.request("plan", {
+	version: 1,
+	input: obj({ swarm: str<SwarmId>(), revision: int(), goal: str(), members: arr(str()) }),
+	answer: obj({ text: oneOf(CARD_ANSWERS.approved, CARD_ANSWERS.notNow) }),
+	raisedBy: "agents",
+	workerRaise: true,
+	// The swarm tells the coordinator of an approval itself; "Not now" is none of its business.
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 86_400_000,
+	title: messages.message("cardTitle"),
+	describe: ({ goal }) => goal,
+	waiting: "Waiting for your approval",
+});
+
 export const Settings = obj({ auto: bool() });
 export const FIRST_SETTINGS = { auto: false };
 

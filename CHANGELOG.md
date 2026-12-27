@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A plan that waits for you also comes as a card in the conversation and the Inbox, with **Approve and start**, **Not
+  now** and **Open the board**. It approves only the plan it shows, and closes once that is approved or replaced.
 - The board shows the tasks that are not done without a press: blocked, then in progress, then open. The done ones are
   folded below them. The newest post comes first.
 - **Stop members** is also there while a changed plan waits for approval and members still work.
