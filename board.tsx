@@ -299,7 +299,9 @@ function Actions({
 	const { revision } = swarm;
 	const pressed = useRef<HTMLElement>(null);
 	const stops = swarm.approved || working;
-	const tooSoon = useTooSoon(`${revision} ${swarm.approved} ${stops}`);
+	const tooSoon = useTooSoon(`${swarm.approved} ${stops}`);
+	// Only an approval is of a revision: Stop works however often the agent changes the plan.
+	const unread = useTooSoon(String(revision));
 	const press = (step: Parameters<typeof action.run>[0]) => (event: MouseEvent<HTMLElement>) => {
 		if (tooSoon(event)) return;
 		pressed.current = event.currentTarget;
@@ -334,7 +336,9 @@ function Actions({
 				) : (
 					<Button
 						key="approve"
-						onClick={press((ctx) => decide.approve({ revision }, ctx))}
+						onClick={(event) => {
+							if (!unread(event)) press((ctx) => decide.approve({ revision }, ctx))(event);
+						}}
 						pending={action.pending}
 					>
 						{t("approve")}
@@ -374,8 +378,10 @@ function PlanForm({
 	const [members, setMembers] = useState(swarm.members);
 	const form = useRef<HTMLDivElement>(null);
 	const removed = useRef<number>(undefined);
-	// The next member slides up into the place of one removed.
+	// What is left slides into the place of a member removed.
 	const tooSoon = useTooSoon(String(members.length));
+	const [before] = useState(members.length);
+	const slid = (event: { readonly timeStamp: number }) => members.length < before && tooSoon(event);
 	useLayoutEffect(() => {
 		if (removed.current === undefined) return;
 		const left = form.current!.querySelectorAll<HTMLElement>("[data-swarm-remove]");
@@ -419,7 +425,9 @@ function PlanForm({
 								<label className={`${styles.actions} ${styles.check}`}>
 									<Checkbox.Root
 										checked={worktree ?? false}
-										onCheckedChange={(checked) => change(name, { worktree: checked })}
+										onCheckedChange={(checked, { event }) => {
+											if (!slid(event)) change(name, { worktree: checked });
+										}}
 									>
 										<Checkbox.Indicator />
 									</Checkbox.Root>
@@ -442,12 +450,19 @@ function PlanForm({
 			<div className={styles.actions}>
 				<Button
 					disabled={goal.trim() === "" || members.some(({ brief }) => brief.trim() === "")}
-					onClick={() => void save()}
+					onClick={(event) => {
+						if (!slid(event)) void save();
+					}}
 					pending={action.pending}
 				>
 					{t("save")}
 				</Button>
-				<Button hierarchy="tertiary" onClick={onDone}>
+				<Button
+					hierarchy="tertiary"
+					onClick={(event) => {
+						if (!slid(event)) onDone();
+					}}
+				>
 					{t("cancel")}
 				</Button>
 			</div>

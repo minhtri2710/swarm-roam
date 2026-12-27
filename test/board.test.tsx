@@ -91,6 +91,7 @@ it("edits the plan: a brief, a worktree, a member less", async () => {
 	await at.user.click(at.screen.getAllByRole("checkbox")[0]!);
 	await settled();
 	await at.user.click(at.screen.getByRole("button", { name: "Remove bob" }));
+	await settled();
 	await at.user.click(at.screen.getByRole("button", { name: "Save plan" }));
 	await waitFor(() => assert.equal(calls(at, "edit").length, 1));
 	const members = [
@@ -306,6 +307,71 @@ it("takes no press for a moment after the buttons changed, counted from the chan
 	stop.click();
 	await button(at, "Approve and start");
 	assert.deepEqual(sent(), [1, 1]);
+});
+
+for (const phone of [false, true])
+	it(`stops the members while the agent keeps changing the plan, ${phone ? "on a phone" : "on a desktop"}`, async () => {
+		const { page: at, now } = await opened([APPROVE], "participant", PLAN, "ann");
+		if (phone) await at.setViewport({ width: 390, height: 844, phone });
+		const members = PLAN.members.map((one) => ({ ...one, started: true }));
+		await now(["started", { revision: 3, base: "abcdef1234", members }], ["plan", PLAN]);
+		await button(at, "Approve and start");
+		const stop = await button(at, "Stop members");
+		const shown = () => Number(document.querySelector<HTMLElement>("[data-revision]")!.dataset.revision);
+		for (let change = 0; change < 6; change++) {
+			const before = shown();
+			await now(["plan", { ...PLAN, goal: `Goal ${change}` }]);
+			await waitFor(() => assert.ok(shown() > before));
+			await after(200);
+		}
+		const before = shown();
+		await now(["plan", { ...PLAN, goal: "Last" }]);
+		await waitFor(() => assert.ok(shown() > before));
+		await at.user.mouse.move(stop);
+		await at.user.mouse.down();
+		await at.user.mouse.up();
+		await waitFor(() => assert.equal(calls(at, "stop").length, 1));
+		await at.loaded();
+	});
+
+it("changes nothing else in the plan's form by a double press on the last Remove", async () => {
+	const { page: at } = await opened();
+	await at.setViewport({ width: 1280, height: 500, phone: false });
+	const ticks = () => at.screen.getAllByRole("checkbox").map((one: HTMLElement) => one.getAttribute("aria-checked"));
+	for (const gap of GAPS) {
+		await settled();
+		await at.user.click(await button(at, "Edit plan"));
+		await settled();
+		// Scrolled so that what is left slides down by the height of the member removed.
+		(await button(at, "Cancel")).scrollIntoView({ block: "end" });
+		await twice(at, "Remove vera", gap);
+		assert.equal(at.screen.queryByLabelText("Brief of vera"), null, `${gap} ms`);
+		await settled();
+		assert.deepEqual(ticks(), ["true", "false"], `${gap} ms`);
+		at.screen.getAllByRole("checkbox")[1]!.click();
+		await waitFor(() => assert.deepEqual(ticks(), ["true", "true"]));
+		await at.user.click(await button(at, "Cancel"));
+	}
+});
+
+it("takes no press on a checkbox, Save plan or Cancel for a moment after a removal", async () => {
+	const { page: at } = await opened();
+	await at.user.click(await button(at, "Edit plan"));
+	await settled();
+	(await button(at, "Remove vera")).click();
+	await waitFor(() => assert.equal(at.screen.queryByLabelText("Brief of vera"), null));
+	const [ann] = at.screen.getAllByRole("checkbox");
+	ann!.click();
+	(await button(at, "Save plan")).click();
+	(await button(at, "Cancel")).click();
+	await after(100);
+	assert.equal(ann!.getAttribute("aria-checked"), "true");
+	assert.equal(calls(at, "edit").length, 0);
+	assert.ok(at.screen.getByLabelText("Brief of ann"));
+	await settled();
+	await at.user.click(await button(at, "Save plan"));
+	await waitFor(() => assert.equal(calls(at, "edit").length, 1));
+	await button(at, "Edit plan");
 });
 
 for (const gap of GAPS)
