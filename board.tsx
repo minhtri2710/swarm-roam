@@ -27,6 +27,8 @@ const AGENT_READ = ["subagents", "conversations", "main"] as const;
 
 type Props = ThingViewProps<typeof SwarmKind, typeof BOARD_READ>;
 const short = (sha: string) => sha.slice(0, 7);
+/** The tasks that are not done, in the order the board shows them. */
+const LEFT = ["blocked", "in_progress", "open"] as const;
 
 export function Board({ held, workspace }: Props) {
 	const { swarm } = held.data;
@@ -56,6 +58,8 @@ export function Board({ held, workspace }: Props) {
 		};
 	};
 	const draft = !swarm.approved && swarm.finished === undefined;
+	const left = LEFT.flatMap((status) => swarm.tasks.filter((task) => task.status === status));
+	const done = swarm.tasks.filter(({ status }) => status === "done");
 	return (
 		<div className={styles.board} data-swarm-board="">
 			<div className={styles.head}>
@@ -79,16 +83,13 @@ export function Board({ held, workspace }: Props) {
 					<Tabs.Indicator />
 				</Tabs.List>
 				<Tabs.Panel className={styles.panel} value="board">
-					{swarm.tasks.length === 0 ? null : (
+					{left.map((task) => (
+						<TaskRow key={task.id} task={task} />
+					))}
+					{done.length === 0 ? null : (
 						<details>
-							<summary>
-								{t(
-									"tasksDone",
-									swarm.tasks.filter(({ status }) => status === "done").length,
-									swarm.tasks.length,
-								)}
-							</summary>
-							{swarm.tasks.map((task) => (
+							<summary>{t("tasksDone", done.length)}</summary>
+							{done.map((task) => (
 								<TaskRow key={task.id} task={task} />
 							))}
 						</details>
@@ -104,7 +105,7 @@ export function Board({ held, workspace }: Props) {
 						</div>
 					)}
 					{swarm.notes.length === 0 ? <Text className={styles.faded}>{t("noPosts")}</Text> : null}
-					{swarm.notes.map((note) => (
+					{swarm.notes.toReversed().map((note) => (
 						<Post bee={bee} key={note.n} note={note} />
 					))}
 				</Tabs.Panel>

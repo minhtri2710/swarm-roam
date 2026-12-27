@@ -13,7 +13,8 @@ subagents.
    **Approve and start**. No member starts before that.
 3. Watch the board. Each member is a bee, coloured by what it does now: gold works, brown dozes, orange waits for your
    approval, red failed, gray is stopped. The coordinator wears a crown. Click a bee or its name to open its conversation.
-   - **Board**: the tasks with their last check, the merged result, and the posts, oldest first.
+   - **Board**: the tasks with their last check, blocked ones first and the done ones folded, the merged result, and the
+     posts, newest first.
    - **Members**: who they are, and their briefs.
    - **Graph**: who posted to whom.
 

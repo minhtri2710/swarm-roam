@@ -142,13 +142,29 @@ it("shows the board's tasks, posts and merged result, without buttons to a reade
 	assert.match(at.screen.getByText(/npm test/, { selector: "pre" }).textContent!, /exit 1\)\n2 failed/);
 	assert.ok(at.screen.getByText("open · bob · after parser"));
 	assert.ok(at.screen.getByText("Passed at fedcba9 (vera)"));
-	assert.ok(at.screen.getByText("Tasks: 0 of 2 done"));
 	const posts = [...document.querySelectorAll("[data-swarm-post]")].map((post) => post.textContent);
 	assert.equal(posts.length, 5);
-	assert.match(posts[3]!, /not started@ann → @bob @vera#4 · .*The format has no header/);
-	assert.match(posts[4]!, /@vera → @ann#5/);
+	assert.match(posts[0]!, /@vera → @ann#5/);
+	assert.match(posts[1]!, /not started@ann → @bob @vera#4 · .*The format has no header/);
 	await at.loaded();
 	assert.equal(at.screen.queryAllByRole("button").length, 0);
+});
+
+it("shows the tasks that are not done, blocked first, and folds the done ones", async () => {
+	const statuses = ["done", "open", "in_progress", "done", "blocked", "open"] as const;
+	const items = statuses.map((status, n) => ({ id: `t${n}`, title: "Do it", owner: "ann", status }));
+	const { page: at, now } = await opened([APPROVE, ["setTasks", { items, by: "coordinator" }]]);
+	const visible = () =>
+		[...document.querySelectorAll<HTMLElement>("[data-swarm-task]")]
+			.filter((task) => task.checkVisibility())
+			.map((task) => task.dataset.swarmTask);
+	const fold = await at.screen.findByText("2 done");
+	assert.deepEqual(visible(), ["t4", "t2", "t1", "t5"]);
+	await at.user.click(fold);
+	assert.deepEqual(visible(), ["t4", "t2", "t1", "t5", "t0", "t3"]);
+	await now(["setTasks", { items: items.map((item) => ({ ...item, status: "open" })), by: "coordinator" }]);
+	await waitFor(() => assert.equal(at.screen.queryByText(/^\d+ done$/), null));
+	assert.equal(visible().length, 6);
 });
 
 it("colours a bee by what its member does, in words too", async () => {

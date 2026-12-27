@@ -47,7 +47,7 @@ export const messages = swarmPlugin.messages({
 		stateFailed: "failed",
 		stateStopped: "stopped",
 		stateApproval: "needs approval",
-		tasksDone: (done: number, all: number) => `Tasks: ${done} of ${all} done`,
+		tasksDone: (count: number) => `${count} done`,
 		statusOpen: "open",
 		statusWorking: "in progress",
 		statusBlocked: "blocked",
