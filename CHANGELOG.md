@@ -30,6 +30,8 @@
   so. A task that fails there still fails it. A commit that had passed before this version stays passed.
 - Approving needs the right to write to the session's agent, and a swarm can only be approved or stopped in the session it
   lives in.
+- **Stop members** also holds back members that a start still under way had not spawned yet: they wait until you approve
+  again. Telling the agent to go on is not enough for those.
 
 ## [0.3.0]
 

@@ -538,3 +538,37 @@ esac
 	assert.equal(spawns.length, names.length + 1);
 	assert.ok(names.every((name) => existsSync(tree(name))));
 });
+
+it("starts no member after a stop until a person approves again, and holds nobody else back", async () => {
+	await setAuto(false);
+	const plan = (...names: string[]) =>
+		main<{ swarm: SwarmId }>(
+			`return await ${T}plan(${JSON.stringify({
+				goal: "G",
+				members: names.map((name, index) => ({ name, brief: "Work", ...(index === 0 ? { verifier: true } : {}) })),
+			})})`,
+		);
+	const approve = (id: SwarmId) => asOwner(id, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	const { swarm: stopped } = await plan("una", "ulf");
+	const { swarm: other } = await plan("oda");
+	for (const id of [stopped, other]) {
+		await approve(id);
+		await main(`return (await ${T}start({ swarm: "${id}" })).spawns`);
+	}
+	const spawn = (name: string) => `await tools.pi__subagents__tools__spawn({ name: "${name}", task: "Work" });`;
+	await main(spawn("una"));
+	// The server reaches a worker of its own here, which has no members.
+	await asOwner(stopped, (decide, _now, ctx) => decide.stop({ conversations: [] }, ctx)).catch(() => {});
+
+	assert.match(await refused(spawn("ulf")), /isn't approved any more.*approves it again on the board/s);
+	await main(spawn("oda") + spawn("nobody-s"));
+	await main('await tools.pi__subagents__tools__send({ to: "una", message: "Still there?" });');
+
+	await approve(stopped);
+	const left = await main<{ name: string }[]>(START(stopped));
+	assert.deepEqual(
+		left.map(({ name }) => name),
+		["ulf"],
+	);
+	assert.deepEqual(h.errors, []);
+});

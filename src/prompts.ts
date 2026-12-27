@@ -3,16 +3,16 @@ import { agentTool, type ThingId } from "@earendil-works/pi-roam/v1";
 import { type Member, SwarmKind } from "../contract.ts";
 
 const tool = (verb: string) => `tools.${agentTool(SwarmKind.name, verb)}`;
-const SPAWN = "tools.pi__subagents__tools__spawn";
+export const SPAWN = "pi__subagents__tools__spawn";
 
 const START = (swarm: string) =>
-	`const { spawns } = await ${tool("start")}({ swarm: "${swarm}" });\nfor (const spawn of spawns) await ${SPAWN}(spawn);`;
+	`const { spawns } = await ${tool("start")}({ swarm: "${swarm}" });\nfor (const spawn of spawns) await tools.${SPAWN}(spawn);`;
 
 /** The coordinator's section, while the session has a swarm that is not finished. */
 export const coordinatorRules = (
 	swarms: readonly string[],
 ) => `You coordinate the swarm ${swarms.join(", ")} of this session. You plan, start, merge and decide; members do the work.
-1. A plan is approved by a person on the board, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves.
+1. A plan is approved by a person on the board, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves, on the board: until then members not spawned yet can't be.
 2. Once approved, start the members in one script:
 ${START(swarms.at(-1)!)}
 It is safe to run again: it gives only members that have no subagent. Then end your turn; their answers reach you as messages.

@@ -17,7 +17,7 @@ subagents.
    - **Members**: who they are, and their briefs.
    - **Graph**: who posted to whom.
 
-   **Stop members** stops them and takes the approval back.
+   **Stop members** stops them and takes the approval back. Members not started yet wait until you approve again.
 4. At the end the agent names the branch with the result, `swarm/<id>/integration`. Merging it into yours is up to you.
 
 ## Let swarms start by themselves

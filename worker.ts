@@ -1,6 +1,6 @@
 import { contribute, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { section } from "@earendil-works/pi-roam/v1/worker";
+import { hook, section, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { SettingsKind, SwarmKind } from "./contract.ts";
 import { swarmPlugin } from "./plugin.ts";
-import { coordinatorRules } from "./src/prompts.ts";
+import { coordinatorRules, SPAWN } from "./src/prompts.ts";
 import { swarmTools } from "./src/tools.ts";
 
 export default defineFacet((host) => {
@@ -42,7 +42,24 @@ export default defineFacet((host) => {
 					.filter(({ swarm: { value } }) => !value.approved && value.finished === undefined)
 					.map(({ thing }) => thing);
 			const active = readable.filter(({ swarm }) => swarm.value.finished === undefined).map(({ thing }) => thing);
+			/** Members a start named, whom a stop or a new plan reached before they were spawned, wait for the approval too. */
+			const heldSpawn = hook(ToolTask, {
+				beforeTool: ({ name: tool, arguments: { name } }) => {
+					if (tool !== SPAWN) return undefined;
+					const of = readable.filter(
+						({ swarm: { value } }) =>
+							value.finished === undefined && value.members.some((one) => one.started && one.name === name),
+					);
+					if (of.length === 0 || of.some(({ swarm }) => swarm.value.approved)) return undefined;
+					return {
+						block:
+							`Swarm ${of[0]!.thing} isn't approved any more: a person stopped it, or its plan changed. Spawn none of its ` +
+							"members now. End your turn; once a person approves it again on the board, call start again.",
+					};
+				},
+			});
 			return {
+				hooks: [heldSpawn],
 				prompt: [
 					section("swarm", ({ conversationId }) => {
 						const now = settings.value;
