@@ -37,6 +37,7 @@
 - Cleanup keeps the worktree of a member that still works, and names it.
 - Cleanup works where git is set to show signatures in its log.
 - Cleanup keeps a worktree with untracked files also where git is set not to show them. It had deleted them.
+- Cleanup keeps a worktree with changes git was told not to look at (assume-unchanged, skip-worktree).
 
 ## [0.3.0]
 

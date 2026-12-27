@@ -49,7 +49,7 @@ member runs on the session's model, and the agent is told so.
   there does not pass the whole.
 - Branches are merged in a worktree of their own, all or none. Your checkout and branches are never touched.
 - Cleanup keeps the worktree of a member that still works, every worktree with uncommitted or ignored files (besides
-  `node_modules`) and every unmerged branch, and says why.
+  `node_modules`), with changes git was told not to look at, and every unmerged branch, and says why.
 
 ## Limits
 

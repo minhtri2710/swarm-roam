@@ -323,6 +323,13 @@ export class Repo {
 			return undefined;
 		}
 		if (await this.uncommitted(path)) return "it has uncommitted files";
+		// Files git was told not to look at (assume-unchanged, skip-worktree): the status says nothing of them.
+		for (const line of (await this.git(path, "ls-files", "-v", "-z")).split("\0")) {
+			const file = line.slice(2);
+			if (!/^[a-zS] /.test(line) || !(await this.exists(`${path}/${file}`))) continue;
+			if ((await this.git(path, "hash-object", "--", file)) !== (await this.git(path, "rev-parse", `:${file}`)))
+				return `it has changes hidden from git's status: ${file}`;
+		}
 		const ignored = (
 			await this.git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 		)

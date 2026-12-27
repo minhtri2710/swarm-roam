@@ -236,3 +236,13 @@ it("keeps a worktree with untracked files also where git is set not to show them
 	assert.match((await repo.remove(path)) ?? "", /uncommitted/);
 	assert.ok(existsSync(join(path, "new.txt")));
 });
+
+it("keeps a worktree with changes git was told not to look at", async () => {
+	const { path } = await member("ann");
+	git(path, "update-index", "--assume-unchanged", "a.txt");
+	writeFileSync(join(path, "a.txt"), "mine\n");
+	assert.match((await repo.remove(path)) ?? "", /hidden/);
+	assert.equal(readFileSync(join(path, "a.txt"), "utf8"), "mine\n");
+	writeFileSync(join(path, "a.txt"), "one\n");
+	assert.equal(await repo.remove(path), undefined);
+});
