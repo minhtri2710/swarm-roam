@@ -309,10 +309,12 @@ export class Repo {
 		});
 	}
 
-	/** Takes the lock of a start that was cut off away; anyone else's stays, and git then keeps the worktree. */
-	private async unlockOwn(path: string): Promise<void> {
-		const there = (await this.all()).find((one) => one.path === path);
-		if (there?.lock?.startsWith(MAKING)) await this.git(this.main, "worktree", "unlock", path);
+	/** Takes the lock of a start that was cut off away and answers it; anyone else's stays, and git then keeps the worktree. */
+	private async unlockOwn(path: string): Promise<string | undefined> {
+		const lock = (await this.all()).find((one) => one.path === path)?.lock;
+		if (!lock?.startsWith(MAKING)) return undefined;
+		await this.git(this.main, "worktree", "unlock", path);
+		return lock;
 	}
 
 	/** Removes a worktree, or says why it is kept: work in it would be lost. */
@@ -352,9 +354,13 @@ export class Repo {
 			"--glob=refs/*",
 		);
 		if (lost !== "") return `commit ${lost.slice(0, 12)} is on no branch`;
-		await this.unlockOwn(path);
-		await this.git(this.main, "worktree", "remove", path);
-		return undefined;
+		const lasting = this.lasting();
+		const lock = await lasting.unlockOwn(path);
+		const { code, all } = await lasting.ran(this.main, ["worktree", "remove", path]);
+		if (code === 0) return undefined;
+		// Only that lock lets a later cleanup find it.
+		if (lock !== undefined) await lasting.git(this.main, "worktree", "lock", "--reason", lock, path);
+		return `git doesn't remove it: ${all.trim().slice(-OUTPUT_TAIL)}`;
 	}
 
 	/** Deletes `branch` when `into` or the main checkout's HEAD has all of it; false: kept. */

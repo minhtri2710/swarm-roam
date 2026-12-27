@@ -246,3 +246,26 @@ it("keeps a worktree with changes git was told not to look at", async () => {
 	writeFileSync(join(path, "a.txt"), "one\n");
 	assert.equal(await repo.remove(path), undefined);
 });
+
+it("keeps every lock when git doesn't remove the worktree: someone's own, and a cut-off start's", async () => {
+	const lib = realpathSync(mkdtempSync(join(tmpdir(), "swarm lib ")));
+	dirs.push(lib);
+	git(lib, "init", "-b", "main");
+	commit(lib, "lib.txt", "x");
+	git(dir, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib");
+	git(dir, "commit", "-m", "lib");
+	base = git(dir, "rev-parse", "HEAD");
+	const { path: cut } = await member("ann");
+	git(cut, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
+	git(dir, "worktree", "lock", "--reason", "swarm start 1", cut);
+	assert.match((await repo.remove(cut)) ?? "", /submodules/);
+	assert.deepEqual(
+		(await repo.cutOff("s1")).map(({ path }) => path),
+		[cut],
+	);
+
+	const { path: theirs } = await member("bob");
+	git(dir, "worktree", "lock", "--reason", "mine", theirs);
+	assert.match((await repo.remove(theirs)) ?? "", /locked/);
+	assert.match(git(dir, "worktree", "list", "--porcelain"), /^locked mine$/m);
+});
