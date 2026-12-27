@@ -34,6 +34,7 @@
   again. Telling the agent to go on is not enough for those.
 - A start that can't make one member's worktree removes those it had made for the others.
 - Cleanup keeps the worktree of a member that still works, and names it.
+- Cleanup works where git is set to show signatures in its log.
 
 ## [0.3.0]
 

@@ -329,7 +329,7 @@ export class Repo {
 			.split("\0")
 			.filter((file) => file !== "" && !/(^|\/)node_modules\/?$/.test(file));
 		if (ignored.length > 0) return `it has ignored files: ${ignored.slice(0, 5).join(", ")}`;
-		const log = await this.git(path, "reflog", "show", "--format=%H%x09%gs", "HEAD");
+		const log = await this.git(path, "reflog", "show", "--no-show-signature", "--format=%H%x09%gs", "HEAD");
 		if (log === "") return "its HEAD has no reflog, so commits left behind can't be ruled out";
 		const entries = log.split("\n").map((line) => line.split("\t", 2));
 		// An amend replaces the commit before it, which is not left behind.

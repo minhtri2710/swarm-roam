@@ -208,3 +208,23 @@ it("keeps worktrees with work in them and unmerged branches, and removes the res
 	assert.equal(await repo.deleteMerged("swarm/s1/ann", "swarm/s1/integration"), true);
 	assert.equal(git(dir, "rev-parse", "swarm/s1/integration"), sha);
 });
+
+it("removes a worktree also where git shows signatures in its log", async () => {
+	const { path } = await member("ann");
+	git(dir, "config", "log.showSignature", "true");
+	execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, ".git/key")]);
+	git(
+		path,
+		"-c",
+		"gpg.format=ssh",
+		"-c",
+		`user.signingkey=${join(dir, ".git/key.pub")}`,
+		"commit",
+		"-S",
+		"--allow-empty",
+		"-m",
+		"s",
+	);
+	assert.equal(await repo.remove(path), undefined);
+	assert.equal(existsSync(path), false);
+});
