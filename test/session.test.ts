@@ -572,3 +572,21 @@ it("starts no member after a stop until a person approves again, and holds nobod
 	);
 	assert.deepEqual(h.errors, []);
 });
+
+it("leaves no worktree behind when a later member's can't be made", async () => {
+	const members = [
+		...["first", "second"].map((name) => ({ name, brief: "Work", worktree: true })),
+		{ name: "vic-two", brief: "Check", verifier: true },
+	];
+	const { swarm: half } = await main<{ swarm: SwarmId }>(
+		`return await ${T}plan(${JSON.stringify({ goal: "G", members })})`,
+	);
+	await asOwner(half, (decide, { revision }, ctx) => decide.approve({ revision }, ctx));
+	const folder = join(dir, ".pi/worktrees", `swarm-${half.slice(-8)}`);
+	mkdirSync(join(folder, "second"), { recursive: true });
+	assert.match(await refused(`return await ${T}start({ swarm: "${half}" })`), /in the way/);
+	assert.equal(existsSync(join(folder, "first")), false);
+	assert.equal(git(dir, "branch", "--list", `swarm/${half.slice(-8)}/*`), "");
+	rmSync(join(folder, "second"), { recursive: true });
+	assert.equal((await main<unknown[]>(`return (await ${T}start({ swarm: "${half}" })).spawns`)).length, 3);
+});

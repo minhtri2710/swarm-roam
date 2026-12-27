@@ -172,38 +172,40 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 					const base = state.base ?? (await repo?.commit("HEAD"));
 					const ready: Member[] = [];
 					const made: { path: string; branch: string; newBranch: boolean; tip: string }[] = [];
-					for (const member of missing) {
-						if (!member.worktree) {
-							ready.push({ ...member, started: true });
-							continue;
-						}
-						const branch = `swarm/${shortId(swarm)}/${member.name}`;
-						const from = state.integration?.sha ?? base!;
-						const { path, created, newBranch, tip } = await repo!.worktree(
-							shortId(swarm),
-							member.name,
-							branch,
-							from,
-						);
-						if (created) made.push({ path, branch, newBranch, tip });
-						ready.push({
-							...member,
-							started: true,
-							branch,
-							path,
-							folder: `${path}/${repo!.prefix}`.replace(/\/$/, ""),
-						});
-					}
-					const started = {
-						revision: state.revision,
-						...(base === undefined ? {} : { base }),
-						members: ready,
-					};
+					let saving = false;
 					try {
+						for (const member of missing) {
+							if (!member.worktree) {
+								ready.push({ ...member, started: true });
+								continue;
+							}
+							const branch = `swarm/${shortId(swarm)}/${member.name}`;
+							const from = state.integration?.sha ?? base!;
+							const { path, created, newBranch, tip } = await repo!.worktree(
+								shortId(swarm),
+								member.name,
+								branch,
+								from,
+							);
+							if (created) made.push({ path, branch, newBranch, tip });
+							ready.push({
+								...member,
+								started: true,
+								branch,
+								path,
+								folder: `${path}/${repo!.prefix}`.replace(/\/$/, ""),
+							});
+						}
+						const started = {
+							revision: state.revision,
+							...(base === undefined ? {} : { base }),
+							members: ready,
+						};
+						saving = true;
 						await work(swarm, context, (to, ctx) => to.started(started, ctx));
 					} catch (error) {
-						// Refused: the plan there now may have no such member. What someone worked in since stays.
-						if (isChordError(error) && error.code === "invalid")
+						// Nobody was started, and the plan there now may have no such member. What someone worked in since stays.
+						if (!saving || (isChordError(error) && error.code === "invalid"))
 							for (const { path, branch, newBranch, tip } of made)
 								if (
 									(await repo!.branch(branch)) === tip &&
