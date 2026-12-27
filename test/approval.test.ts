@@ -12,11 +12,13 @@ import {
 	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { callerKey } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { ids, type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
+import { ids, type KindServer, kindServer, refused } from "@earendil-works/pi-roam/v1/testing";
 import { type Plan, type SwarmId, SwarmKind } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
+import { readers, SESSIONS } from "./session-access.ts";
 
 type Call = Ctx<PiRoamPrincipal>;
 type Ref = Awaited<ReturnType<typeof refOf>>;
@@ -40,7 +42,7 @@ beforeEach(() => {
 
 before(async () => {
 	const root = fileURLToPath(new URL("../", import.meta.url));
-	k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context);
+	k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context, [SESSIONS]);
 	place = await k.workspace(session);
 	const send = async ({ requestId, text }: { requestId: string; text: string }) => {
 		await sent();
@@ -168,4 +170,24 @@ it("refuses a start of another plan than the approved one, and marks nobody star
 	assert.deepEqual(await read(), before);
 	await started(swarm, 2);
 	assert.ok((await read()).members.every(({ started }) => started));
+});
+
+it("takes no approval from someone who may not write to the session's agent", async () => {
+	const swarm = await k.thingIn(place, "Reader", PLAN);
+	const bob = await k.person("Bob");
+	readers.add(callerKey(bob));
+	const approved = await k.holding(bob, place, swarm, async (ref, ctx) => {
+		await refused(decideOf(ref as Ref).approve({ revision: 1 }, ctx), "forbidden", "mayNotSend");
+		return decideOf(ref as Ref).swarm.value.approved;
+	});
+	assert.deepEqual([approved, heard.size], [false, 0]);
+});
+
+it("takes no approval of a swarm that lives above the session", async () => {
+	const swarm = await k.thingIn(k.pi, "Above", PLAN);
+	await asPerson(swarm, async (decide, ctx) => {
+		await refused(decide.approve({ revision: 1 }, ctx), "invalid", "noSession");
+		await refused(decide.stop({ conversations: [] }, ctx), "invalid", "noSession");
+		assert.deepEqual([decide.swarm.value.revision, heard.size], [1, 0]);
+	});
 });

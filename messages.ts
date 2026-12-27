@@ -18,6 +18,8 @@ export const messages = swarmPlugin.messages({
 		autoLine:
 			"Members start as soon as an agent has planned them, which uses your models. A swarm you stop waits for you. Merging into your branch and publishing are never part of it.",
 		changed: "The plan changed since you opened it. Read it again.",
+		noSession: "This swarm is in no session here.",
+		mayNotSend: "You may not write to this session's agent.",
 		goal: "Goal",
 		draft: "Waiting for your approval",
 		running: "Approved",

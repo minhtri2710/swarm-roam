@@ -14,6 +14,7 @@ import { ids, type KindServer, kindServer, refused } from "@earendil-works/pi-ro
 import { type Plan, SettingsKind, type SwarmId, SwarmKind, type SwarmState } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
+import { SESSIONS } from "./session-access.ts";
 
 type Work = NonNullable<ReturnType<typeof workOf>>;
 type Decide = NonNullable<ReturnType<typeof decideOf>>;
@@ -29,7 +30,7 @@ let place: WorkspaceId;
 
 before(async () => {
 	const root = fileURLToPath(new URL("../", import.meta.url));
-	k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context);
+	k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context, [SESSIONS]);
 	place = await k.workspace(session);
 });
 after(() => k?.close());

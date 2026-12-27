@@ -2,8 +2,10 @@ import {
 	BACKGROUND_CONTEXT,
 	type Context,
 	type Ctx,
+	callerKeyOf,
 	contribute,
 	defineFacet,
+	forbidden,
 	idOf,
 	invalid,
 	isChordError,
@@ -17,7 +19,7 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, Gives, ServerRuntime, SessionAccess, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	COORDINATOR,
@@ -114,6 +116,16 @@ const send = async (workspace: WorkspaceId, thing: SwarmId, id: string, text: st
 		root,
 	);
 
+/** Refuses a person who may not write to the session's agent: an approval sets it to work. */
+async function maySend(workspace: WorkspaceId, ctx: Call): Promise<void> {
+	const { principal } = ctx;
+	if (principal?.kind !== "person") throw forbidden("Only a person approves");
+	const access = await ctx.get(SessionAccess, { session: sessionOf(workspace), callerKey: callerKey(principal) });
+	const answer = await until(access.answer, (now) => now !== undefined, ctx);
+	if (answer?.ticks.includes("send") !== true)
+		throw forbidden("You may not write to this session's agent", { message: messages.message("mayNotSend") });
+}
+
 /** Tells an approval that a server left untold when it stopped, unless it was never saved or no longer stands. */
 async function tellLeft(id: string, { swarm, workspace, revision }: Approval, root: Call): Promise<void> {
 	const rowsOf = async () => {
@@ -182,7 +194,7 @@ export default defineFacet((host) => {
 			}
 			await State.start(thing, copy(state), ctx);
 		},
-		implement: ({ thing, workspace, self }) => {
+		implement: ({ thing, workspace, caller, self }) => {
 			const state = State.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
 
@@ -207,10 +219,18 @@ export default defineFacet((host) => {
 			const tell = (id: string, text: string, ctx: Context) =>
 				control(ctx, (root) => send(workspace, thing, id, text, root));
 			const untold = self.get(Untold, {});
+			const given = self.get(Gives, { workspace, callerKey: callerKeyOf(caller) }).answers;
+			/** Refuses a swarm that lives above the session it is seen from: that session's agent has no part in it. */
+			const livesHere = async (ctx: Call) => {
+				if ((await until(given, () => true, ctx))[thing]?.depth !== 0)
+					throw invalid("args", "This swarm is in no session here", { message: messages.message("noSession") });
+			};
 
 			return {
 				swarm: () => state.value,
 				approve: async ({ revision }, ctx) => {
+					await livesHere(ctx);
+					await maySend(workspace, ctx);
 					// An id per approval: one given again after it was taken back is no repeat.
 					const id = `approved:${uuidv7()}`;
 					const drop = () => control(BACKGROUND_CONTEXT, (root) => untold.drop({ id }, root));
@@ -264,6 +284,7 @@ export default defineFacet((host) => {
 					return null;
 				},
 				stop: async (_args, ctx) => {
+					await livesHere(ctx);
 					const { revision, members } = await change(ctx, (now) => {
 						unfinishedOnly(now);
 						now.approved = false;
@@ -353,7 +374,7 @@ export default defineFacet((host) => {
 							now,
 							verdict.by,
 							[owner],
-							checkText(task ?? (merged ? "the merged commit" : "a commit"), verdict),
+							checkText(task ?? (merged ? "the merged commit" : "a commit"), verdict) + whole,
 						);
 						if (task === undefined) return {};
 						// The state's commit too: one merged first while the check ran, or since `head` was read, is only there.

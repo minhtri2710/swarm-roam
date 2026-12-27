@@ -28,6 +28,8 @@
 - An approval stays once members started on it, so that **Stop members** is there for them.
 - A check of one task at the merged commit no longer passes the whole: only a check without a task does, and the board says
   so. A task that fails there still fails it. A commit that had passed before this version stays passed.
+- Approving needs the right to write to the session's agent, and a swarm can only be approved or stopped in the session it
+  lives in.
 
 ## [0.3.0]
 
