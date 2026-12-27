@@ -31,4 +31,9 @@ if (process.platform === "darwin" && !process.env.CHROMIUM_BIN && !installed) {
 	);
 	if (newest !== undefined) process.env.CHROMIUM_BIN = join(kept, newest);
 }
+// Set for the test files' processes too, which run this again.
+if (process.platform !== "win32" && process.env.CHROMIUM_BIN && !process.env.TEST_CHROMIUM) {
+	process.env.TEST_CHROMIUM = process.env.CHROMIUM_BIN;
+	process.env.CHROMIUM_BIN = join(import.meta.dirname, "chromium.sh");
+}
 await import("@earendil-works/pi-roam/v1/testing/register");

@@ -6,6 +6,7 @@ import {
 	type RequestId,
 	sessionOf,
 	sleep,
+	type ThingId,
 	ThingsList,
 	until,
 	type WorkspaceId,
@@ -57,5 +58,13 @@ export async function approvalsTold(workspace: WorkspaceId): Promise<number> {
 		const feed = await ctx.get(AgentConversation, { session: sessionOf(workspace)!, conversation });
 		const { items } = await withTicks(feed, "read")!.entries({ limit: 100, order: "descending" }, ctx);
 		return JSON.stringify(items).split("Approved: Ship the importer (3 members).").length - 1;
+	}, context);
+}
+
+/** The session's agent thing. */
+export async function agentOf(workspace: WorkspaceId): Promise<ThingId> {
+	return caseServer().host.root(async (ctx) => {
+		const { list } = await ctx.get(ThingsList, { workspace, kind: AgentKind.name, from: "" });
+		return (await until(list, ({ rows }) => rows.length > 0, within("the agent", ctx))).rows[0]!.thing;
 	}, context);
 }

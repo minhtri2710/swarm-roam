@@ -12,6 +12,7 @@ import {
 	useThing,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
+import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import styles from "./board.module.css";
 import { CARD_ANSWERS, type PlanCard, SwarmKind } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -28,22 +29,44 @@ export function PlanCardForm(form: Props) {
 	) : null;
 }
 
+/** A second press of a double one may still come this long after what the card offers changed: it was meant for before. */
+const CALM_MS = 800;
+
+/** Whether a press comes too soon after `offer` changed on the page, or first showed. */
+function useTooSoon(offer: string) {
+	const changed = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the time of each change of the offer
+	useLayoutEffect(() => {
+		changed.current = performance.now();
+	}, [offer]);
+	return (event: { readonly timeStamp: number }) => event.timeStamp - changed.current < CALM_MS;
+}
+
 function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props) {
 	const { t } = useMessages(messages);
 	const hold = useThing(SwarmKind, workspace, input.swarm, READ);
 	const action = useAction();
 	const side = useSessionSide();
 	const links = useLinks();
-	if (hold.kind === "loading") return null;
+	/** From the press until the card closes: it stays as it was, so that nothing else comes under a second press. */
+	const [approving, setApproving] = useState(false);
 	const swarm = hold.kind === "ready" ? hold.held.data.swarm : undefined;
 	const decide = hold.kind === "ready" ? hold.held.can.decide : undefined;
 	const waits = swarm !== undefined && !swarm.approved && swarm.finished === undefined;
-	const same = waits && swarm.revision === input.revision;
-	const busy = action.pending || pending || !canAnswer;
+	const same = approving || (waits && swarm.revision === input.revision);
+	const tooSoon = useTooSoon(`${hold.kind} ${waits} ${same}`);
+	if (hold.kind === "loading") return null;
+	const press = (act: () => unknown) => (event: MouseEvent<HTMLElement>) => {
+		if (!approving && !tooSoon(event)) act();
+	};
 	const approve = async () => {
+		setApproving(true);
 		const done = await action.run((ctx) => decide!.approve({ revision: input.revision }, ctx));
+		if (done.kind !== "done") return setApproving(false);
+		await new Promise((resolve) => setTimeout(resolve, CALM_MS));
 		// Closes the card. When that fails the worker closes it.
-		if (done.kind === "done") await answer({ text: CARD_ANSWERS.approved });
+		await answer({ text: CARD_ANSWERS.approved });
+		setApproving(false);
 	};
 	const open = () =>
 		side === undefined
@@ -54,37 +77,52 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 			{swarm === undefined ? (
 				<Text>{t("cardGone")}</Text>
 			) : same ? (
-				<ul className={styles.list}>
-					{swarm.members.map(({ name, brief, verifier, worktree }) => (
-						<li key={name}>
-							<details>
-								<summary>
-									<strong>@{name}</strong>{" "}
-									<span className={styles.faded}>
-										{verifier ? t("verifier") : t(worktree ? "ownBranch" : "sharedFolder")}
-									</span>
-								</summary>
-								<Text className={styles.text}>{brief}</Text>
-							</details>
-						</li>
-					))}
-				</ul>
+				<>
+					<Text className={styles.faded}>{t("cardBriefs")}</Text>
+					<ul className={styles.list}>
+						{swarm.members.map(({ name, brief, verifier, worktree, model, level }) => (
+							<li key={name}>
+								<details>
+									<summary>
+										<strong>@{name}</strong>{" "}
+										<span className={styles.faded}>
+											{[
+												...(verifier ? [t("verifier")] : []),
+												t(worktree ? "ownBranch" : "sharedFolder"),
+												...(model !== undefined
+													? [model.model]
+													: level !== undefined
+														? [t("level", level)]
+														: []),
+											].join(" · ")}
+										</span>
+									</summary>
+									<Text className={styles.text}>{brief}</Text>
+								</details>
+							</li>
+						))}
+					</ul>
+				</>
 			) : (
 				<Text>{t(swarm.finished !== undefined ? "finished" : waits ? "cardChanged" : "running")}</Text>
 			)}
 			<div className={styles.actions}>
 				{swarm === undefined ? null : (
-					<Button hierarchy="secondary" onClick={open}>
+					<Button hierarchy="secondary" onClick={press(open)}>
 						{t("cardOpen")}
 					</Button>
 				)}
-				{swarm === undefined || waits ? (
-					<Button disabled={busy} hierarchy="tertiary" onClick={() => void answer({ text: CARD_ANSWERS.notNow })}>
+				{swarm === undefined || waits || approving ? (
+					<Button
+						disabled={pending || !canAnswer}
+						hierarchy="tertiary"
+						onClick={press(() => answer({ text: CARD_ANSWERS.notNow }))}
+					>
 						{t("cardNotNow")}
 					</Button>
 				) : null}
 				{same && decide !== undefined ? (
-					<Button disabled={busy} onClick={() => void approve()}>
+					<Button disabled={pending || !canAnswer} onClick={press(approve)} pending={approving}>
 						{t("approve")}
 					</Button>
 				) : null}

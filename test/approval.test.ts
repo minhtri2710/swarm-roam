@@ -264,3 +264,20 @@ it("tells no approval left of a plan that waits, changed, was stopped or is fini
 	await back();
 	assert.deepEqual([heard.size, await left()], [before, 0]);
 });
+
+it("approves nothing for an old card's revision after a stop, also when the server stopped in between", async () => {
+	const swarm = await k.thingIn(place, "Old card", PLAN);
+	const approvals = () => [...heard.keys()].filter((id) => id.startsWith(`${swarm}:approved:`)).length;
+	const refusedNow = () =>
+		asPerson(swarm, async (decide, ctx) => {
+			await assert.rejects(decide.approve({ revision: 1 }, ctx), /The plan changed/);
+			assert.deepEqual([decide.swarm.value.approved, approvals()], [false, 1]);
+		});
+	await cutOff(swarm);
+	assert.equal(approvals(), 1);
+	// The stand-in session has no agent to stop: the saved stop counts here.
+	await asPerson(swarm, (decide, ctx) => decide.stop({ conversations: [] }, ctx).catch(() => {}));
+	await refusedNow();
+	await back();
+	await refusedNow();
+});

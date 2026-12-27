@@ -2,14 +2,14 @@
 // roam-test: plugins node_modules/@earendil-works/pi-roam/src/api/v1/testing/faux-model-provider
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { sessionOf } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, sessionOf, withTicks } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { RequestCard } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { type Plan, type SwarmId, SwarmKind } from "../contract.ts";
 import { type Act, act, talkedIn } from "./board.node.ts";
-import { approvalsTold, endOf, raised } from "./card.node.ts";
+import { agentOf, approvalsTold, endOf, raised } from "./card.node.ts";
 
 const PLAN: Plan = {
 	goal: "Ship the importer",
@@ -22,7 +22,7 @@ const PLAN: Plan = {
 const BY = { kind: "plugin", plugin: ids.plugin("beowulf.swarm") } as const;
 
 /** `cards` drawings of the card of the plan with revision 1, after `acts` on the swarm. */
-async function opened(acts: readonly Act[] = [], as: "participant" | "viewer" = "participant", cards = 1) {
+async function opened(acts: readonly Act[] = [], as: "participant" | "viewer" = "participant", cards = 1, plan = PLAN) {
 	const page = await componentPage({
 		as,
 		builtIns: ["things", "transcript", "mentions", "preferences", "subagents", "sessions"],
@@ -32,7 +32,7 @@ async function opened(acts: readonly Act[] = [], as: "participant" | "viewer" = 
 		kind: SwarmKind.name,
 		workspace: session,
 		name: "Importer",
-		input: PLAN,
+		input: plan,
 		by: BY,
 	})) as SwarmId;
 	const { request, conversation, entry } = await raised(session, thing, 1);
@@ -47,8 +47,13 @@ async function opened(acts: readonly Act[] = [], as: "participant" | "viewer" = 
 		</div>,
 	);
 	await page.loaded();
-	return { page, session, request, now: (...more: Act[]) => act(session, thing, more) };
+	await settled();
+	return { thing, page, session, request, now: (...more: Act[]) => act(session, thing, more) };
 }
+/** Longer than the card takes no press after what it offers changed. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 900));
+/** A wait that fails by itself. */
+const SOON = { timeout: 5_000 };
 const approves = (from: ComponentPage) => from.calls.log.filter(({ method }) => method === "approve").length;
 const button = (from: ComponentPage, name: string) => from.screen.queryByRole("button", { name });
 
@@ -56,16 +61,16 @@ it("shows the plan, and approves the revision it shows", async () => {
 	const { page: at, session, request } = await opened();
 	await at.screen.findByText(/Write the parser/);
 	await at.user.click(await at.screen.findByRole("button", { name: "Approve and start" }));
-	await waitFor(async () => assert.equal(await endOf(request), "Approved"));
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 	assert.equal(await approvalsTold(session), 1);
-	await waitFor(() => assert.equal(button(at, "Approve and start"), null));
+	await waitFor(() => assert.equal(button(at, "Approve and start"), null), SOON);
 });
 
 it("approves nothing from a card whose plan changed, and leaves Open", async () => {
 	const { page: at, session, request, now } = await opened();
 	await at.screen.findByRole("button", { name: "Approve and start" });
 	await now(["plan", { ...PLAN, goal: "Ship it all" }]);
-	await at.screen.findByText("The plan changed. Read it on the board.");
+	await at.screen.findByText("The plan changed or was stopped since. Read it on the board.", {}, SOON);
 	assert.equal(button(at, "Approve and start"), null);
 	assert.ok(button(at, "Open the board"));
 	assert.deepEqual([approves(at), await approvalsTold(session), await endOf(request)], [0, 0, "open"]);
@@ -84,9 +89,9 @@ for (const [gone, acts] of [
 
 it("starts the members once when two cards are pressed at once", async () => {
 	const { page: at, session, request } = await opened([], "participant", 2);
-	await waitFor(() => assert.equal(at.screen.getAllByRole("button", { name: "Approve and start" }).length, 2));
+	await waitFor(() => assert.equal(at.screen.getAllByRole("button", { name: "Approve and start" }).length, 2), SOON);
 	for (const one of at.screen.getAllByRole("button", { name: "Approve and start" })) one.click();
-	await waitFor(async () => assert.equal(await endOf(request), "Approved"));
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 	await at.loaded();
 	assert.deepEqual([approves(at), await approvalsTold(session)], [2, 1]);
 });
@@ -94,8 +99,8 @@ it("starts the members once when two cards are pressed at once", async () => {
 it("closes on Not now, and the plan keeps waiting", async () => {
 	const { page: at, session, request } = await opened();
 	await at.user.click(await at.screen.findByRole("button", { name: "Not now" }));
-	await waitFor(async () => assert.equal(await endOf(request), "Not now"));
-	await at.screen.findByText("Only the card is closed. The board still has the plan.");
+	await waitFor(async () => assert.equal(await endOf(request), "Not now"), SOON);
+	await at.screen.findByText("Only the card is closed. The board still has the plan.", {}, SOON);
 	assert.equal(at.screen.queryByText(/Declined/), null);
 	assert.deepEqual([approves(at), await approvalsTold(session)], [0, 0]);
 });
@@ -105,4 +110,87 @@ it("offers nothing to someone who may not approve on the board", async () => {
 	await at.loaded();
 	assert.equal(button(at, "Approve and start"), null);
 	assert.equal(button(at, "Not now"), null);
+});
+
+it("approves nothing when the plan changes just as the button is pressed, and says so", async () => {
+	const { page: at, session, thing, request, now } = await opened();
+	const approve = await at.screen.findByRole("button", { name: "Approve and start" });
+	// Pressed once the page has the new plan and before the card shows it.
+	const pressed = at.host.root(async (ctx) => {
+		const held = await ctx.get(SwarmKind.contract, { workspace: session, thing });
+		const watch = await withTicks(held, "read")!.swarm.watch(ctx);
+		await new Promise<void>((done) => {
+			watch.start(async (call) => {
+				if (call.kind !== "value" || call.value.revision !== 2) return;
+				assert.ok(approve.isConnected, "the card still shows the plan before");
+				approve.click();
+				done();
+			});
+		});
+	}, BACKGROUND_CONTEXT);
+	await now(["plan", { ...PLAN, goal: "Ship it all" }]);
+	await pressed;
+	await at.screen.findByText("The plan changed or was stopped since. Read it on the board.", {}, SOON);
+	await at.screen.findByText("The plan changed since you opened it. Read it again.", {}, SOON);
+	assert.deepEqual(
+		at.calls.log.filter(({ method }) => method === "approve").map(({ args }) => args),
+		[[{ revision: 1 }]],
+	);
+	assert.deepEqual([await approvalsTold(session), await endOf(request)], [0, "open"]);
+	assert.equal(button(at, "Approve and start"), null);
+});
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+for (const how of ["mouse", "mouse on a phone", "Enter"] as const)
+	for (const gap of [0, 60, 120, 250, 350, 500, 700])
+		it(`approves once and does nothing else on a double press, ${how}, ${gap} ms apart`, async () => {
+			const { page: at, session, request } = await opened();
+			if (how === "mouse on a phone") await at.setViewport({ width: 390, height: 844, phone: true });
+			const approve = await at.screen.findByRole("button", { name: "Approve and start" });
+			const moves = at.moves.length;
+			const here = approve.getBoundingClientRect().toJSON();
+			if (how === "Enter") approve.focus();
+			else await at.user.mouse.move(approve);
+			for (const next of [gap, 0]) {
+				if (how === "Enter") await at.user.keyboard("{Enter}");
+				else {
+					await at.user.mouse.down();
+					await at.user.mouse.up();
+				}
+				assert.deepEqual(approve.getBoundingClientRect().toJSON(), here, "the button keeps its place");
+				await wait(next);
+			}
+			await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+			assert.deepEqual([approves(at), await approvalsTold(session), at.moves.length], [1, 1, moves]);
+		});
+
+it("approves nothing for someone who may not write to the agent, and says why", async () => {
+	const { page: at, session, request } = await opened();
+	const thing = await agentOf(session);
+	const party = { kind: "person", person: at.person } as const;
+	await at.things.setRole({ workspace: session, thing, party, role: "viewer", source: BY, by: BY });
+	await at.loaded();
+	await settled();
+	await at.user.click(await at.screen.findByRole("button", { name: "Approve and start" }));
+	await at.screen.findByText("You may not write to this session's agent.", {}, SOON);
+	assert.deepEqual([approves(at), await approvalsTold(session), await endOf(request)], [1, 0, "open"]);
+});
+
+it("approves nothing from an old card after Approve and Stop on the board, and says why", async () => {
+	const { page: at, session, request, now } = await opened();
+	await at.screen.findByRole("button", { name: "Approve and start" }, SOON);
+	await now(["approve", { revision: 1 }], ["stop", { conversations: [] }]);
+	await at.screen.findByText("The plan changed or was stopped since. Read it on the board.", {}, SOON);
+	assert.equal(button(at, "Approve and start"), null);
+	assert.deepEqual([approves(at), await approvalsTold(session), await endOf(request)], [0, 1, "open"]);
+});
+
+it("shows what is approved: each member's place, model or level, and whole brief", async () => {
+	const model = { provider: ids.thing("faux"), model: ids.model("faux-1"), thinking: "off" } as const;
+	const [ann, bob, vera] = PLAN.members;
+	const members = [{ ...ann!, level: "hard" as const }, { ...bob!, model: model as never }, vera!];
+	const { page: at } = await opened([], "participant", 1, { ...PLAN, members });
+	await at.screen.findByText("Open a member to read its whole brief.", {}, SOON);
+	for (const words of ["own branch · hard level", "shared folder · faux-1", "verifier · shared folder"])
+		assert.ok(at.screen.getByText(words), words);
 });
