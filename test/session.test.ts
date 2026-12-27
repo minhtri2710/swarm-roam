@@ -167,7 +167,7 @@ await ${T}tasks({ swarm: made.swarm, items: [{ id: "file", title: "Write ann.txt
 return made;`,
 	));
 	assert.match(await refused(START(swarm)), /approve/);
-	assert.match(h.sections().get("swarm") ?? "", /You coordinate the swarm/);
+	assert.match(h.sections().get("swarm") ?? "", /You coordinate the swarm[\s\S]*"A file by ann", not approved/);
 	assert.equal(existsSync(join(dir, ".pi")), false);
 	await assert.rejects(
 		asOwner(swarm, (decide, { revision }, ctx) => decide.approve({ revision: revision + 1 }, ctx)),

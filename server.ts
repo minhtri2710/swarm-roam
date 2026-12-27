@@ -172,7 +172,7 @@ async function tellLeft(id: string, { swarm, workspace, revision }: Approval, ro
 		// Read after the state: an approval saved meanwhile has put its own entry in place of this one, and tells it.
 		const there = (await root.get(Untold, {})).approvals.value[id] !== undefined;
 		if (there && now.approved && now.revision === revision && now.finished === undefined)
-			await send(workspace, thing, id, approvedText(thing), root);
+			await send(workspace, thing, id, approvedText(now), root);
 	}
 	await (await root.get(Untold, {})).drop({ id }, root);
 }
@@ -287,6 +287,7 @@ export default defineFacet((host) => {
 					const id = `approved:${uuidv7()}`;
 					const drop = () => control(BACKGROUND_CONTEXT, (root) => untold.drop({ id }, root));
 					let over: [string, Stop][] = [];
+					let text = "";
 					const waits = (now: SwarmState) => {
 						sameRevision(now, revision);
 						unfinishedOnly(now);
@@ -298,6 +299,7 @@ export default defineFacet((host) => {
 						await untold.put({ id, approval: { swarm: thing, workspace, revision } }, ctx);
 						const saved = await change(ctx, (now) => {
 							if (!waits(now)) return false;
+							text = approvedText(now);
 							now.approved = true;
 							startedOn.delete(thing);
 							return true;
@@ -324,7 +326,7 @@ export default defineFacet((host) => {
 					}
 					try {
 						// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.
-						const told = () => tell(id, approvedText(thing), BACKGROUND_CONTEXT);
+						const told = () => tell(id, text, BACKGROUND_CONTEXT);
 						await told().catch((error) => {
 							// Nor does a link that dropped tell. Sent again, a message that was heard is dropped as a repeat.
 							if (isChordError(error) && error.code === "unavailable") return told();

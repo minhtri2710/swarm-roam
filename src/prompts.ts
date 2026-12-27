@@ -1,6 +1,6 @@
 // What agents are told: the coordinator's prompt section, a member's first message, and the board's messages.
 import { agentTool, type ThingId } from "@earendil-works/pi-roam/v1";
-import { type Member, SwarmKind } from "../contract.ts";
+import { type Member, SwarmKind, type SwarmState } from "../contract.ts";
 
 const tool = (verb: string) => `tools.${agentTool(SwarmKind.name, verb)}`;
 export const SPAWN = "pi__subagents__tools__spawn";
@@ -8,22 +8,29 @@ export const SPAWN = "pi__subagents__tools__spawn";
 const START = (swarm: string) =>
 	`const { spawns } = await ${tool("start")}({ swarm: "${swarm}" });\nfor (const spawn of spawns) await tools.${SPAWN}(spawn);`;
 
+const titleOf = (goal: string) => {
+	const line = goal.trim().replace(/\s+/g, " ");
+	return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+};
+
 /** The coordinator's section, while the session has a swarm that is not finished. */
 export const coordinatorRules = (
-	swarms: readonly string[],
-) => `You coordinate the swarm ${swarms.join(", ")} of this session. You plan, start, merge and decide; members do the work.
+	swarms: readonly { readonly thing: string; readonly now: Pick<SwarmState, "goal" | "approved"> }[],
+) => `You coordinate the swarm ${swarms.map(({ thing }) => thing).join(", ")} of this session. You plan, start, merge and decide; members do the work.
+${swarms.map(({ thing, now }) => `- ${thing}: ${JSON.stringify(titleOf(now.goal))}, ${now.approved ? "approved" : "not approved"}`).join("\n")}
 1. A plan is approved by a person on the board, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves, on the board: until then members not spawned yet can't be.
-2. Once approved, start the members in one script:
-${START(swarms.at(-1)!)}
-It is safe to run again: it gives only members that have no subagent. Then end your turn; their answers reach you as messages.
+2. Once approved, start the members in one script, with the id of the swarm that was approved:
+${START((swarms.findLast(({ now }) => now.approved) ?? swarms.at(-1)!).thing)}
+It is safe to run again: it gives only members that have no subagent. After a stop, message those stopped that they may go on. Then end your turn; their answers reach you as messages.
 3. Keep the work in tasks, each owned by one member, with after for order and parent for parts. Members set the status of their own.
 4. Message, wait for and stop members with the subagent tools (pi__subagents__tools), by their names.
 5. Members with a worktree commit on their own branch. Merge the branches with integrate, and have the verifier check the merged commit as a whole, without a task: a task's pass there is not enough. Never merge into the person's branch yourself: say which branch holds the result.
 6. When a task failed on two commits, change course instead of asking for the same again. When a repair round failed, stop and ask the person.
 7. Call finish once every task is done and the merged commit passed; then stop the members and call cleanup.`;
 
-export const approvedText = (swarm: ThingId) =>
-	`A person approved the plan of swarm ${swarm}. Start its members:\n${START(swarm)}\nMessage those stopped before that they may go on.`;
+/** People read it too: how to start stands in the coordinator's section. */
+export const approvedText = ({ goal, members }: Pick<SwarmState, "goal" | "members">) =>
+	`Approved: ${titleOf(goal)} (${members.length === 1 ? "1 member" : `${members.length} members`}). The members can start.`;
 
 export const stoppedText = (swarm: ThingId) =>
 	`A person stopped the members of swarm ${swarm} and took the approval back. Start and message no member until they approve again or tell you to go on.`;

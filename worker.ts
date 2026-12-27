@@ -41,7 +41,7 @@ export default defineFacet((host) => {
 				readable
 					.filter(({ swarm: { value } }) => !value.approved && value.finished === undefined)
 					.map(({ thing }) => thing);
-			const active = readable.filter(({ swarm }) => swarm.value.finished === undefined).map(({ thing }) => thing);
+			const active = readable.filter(({ swarm }) => swarm.value.finished === undefined);
 			/** Members a start named, whom a stop or a new plan reached before they were spawned, wait for the approval too. */
 			const heldSpawn = hook(ToolTask, {
 				beforeTool: ({ name: tool, arguments: { name } }) => {
@@ -64,7 +64,9 @@ export default defineFacet((host) => {
 					section("swarm", ({ conversationId }) => {
 						const now = settings.value;
 						const main = now?.known && now.main === conversationKey(conversationId);
-						return main && active.length > 0 ? coordinatorRules(active) : undefined;
+						return main && active.length > 0
+							? coordinatorRules(active.map(({ thing, swarm }) => ({ thing, now: swarm.value })))
+							: undefined;
 					}),
 				],
 				again: againAll(
