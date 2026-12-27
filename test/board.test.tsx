@@ -24,13 +24,18 @@ const APPROVE: Act = ["approve", { revision: 3 }];
 const by = "vera";
 const BY = { kind: "plugin", plugin: ids.plugin("beowulf.swarm") } as const;
 
-/** The board of a swarm at revision 3 of `plan`, after `acts`; `now` does more to it. */
-async function opened(acts: readonly Act[] = [], as: "participant" | "viewer" = "participant", plan = PLAN) {
+/** The board of a swarm at revision 3 of `plan`, after `acts`; `now` does more to it. Subagent `working` works until it is stopped. */
+async function opened(
+	acts: readonly Act[] = [],
+	as: "participant" | "viewer" = "participant",
+	plan = PLAN,
+	working?: string,
+) {
 	const page = await componentPage({
 		as,
 		builtIns: ["things", "transcript", "mentions", "preferences", "subagents", "sessions"],
 	});
-	const session = await talkedIn(page.team);
+	const session = await talkedIn(page.team, working);
 	const thing = (await page.things.make({
 		kind: SwarmKind.name,
 		workspace: session,
@@ -142,13 +147,125 @@ it("shows the board's tasks, posts and merged result, without buttons to a reade
 	assert.match(at.screen.getByText(/npm test/, { selector: "pre" }).textContent!, /exit 1\)\n2 failed/);
 	assert.ok(at.screen.getByText("open · bob · after parser"));
 	assert.ok(at.screen.getByText("Passed at fedcba9 (vera)"));
-	assert.ok(at.screen.getByText("Tasks: 0 of 2 done"));
 	const posts = [...document.querySelectorAll("[data-swarm-post]")].map((post) => post.textContent);
 	assert.equal(posts.length, 5);
-	assert.match(posts[3]!, /not started@ann → @bob @vera#4 · .*The format has no header/);
-	assert.match(posts[4]!, /@vera → @ann#5/);
+	assert.match(posts[0]!, /@vera → @ann#5/);
+	assert.match(posts[1]!, /not started@ann → @bob @vera#4 · .*The format has no header/);
 	await at.loaded();
 	assert.equal(at.screen.queryAllByRole("button").length, 0);
+});
+
+it("shows the tasks that are not done, blocked first, and folds the done ones", async () => {
+	const statuses = ["done", "open", "in_progress", "done", "blocked", "open"] as const;
+	const items = statuses.map((status, n) => ({ id: `t${n}`, title: "Do it", owner: "ann", status }));
+	const { page: at, now } = await opened([APPROVE, ["setTasks", { items, by: "coordinator" }]]);
+	const visible = () =>
+		[...document.querySelectorAll<HTMLElement>("[data-swarm-task]")]
+			.filter((task) => task.checkVisibility())
+			.map((task) => task.dataset.swarmTask);
+	const fold = await at.screen.findByText("2 done");
+	assert.deepEqual(visible(), ["t4", "t2", "t1", "t5"]);
+	await at.user.click(fold);
+	assert.deepEqual(visible(), ["t4", "t2", "t1", "t5", "t0", "t3"]);
+	await now(["setTasks", { items: items.map((item) => ({ ...item, status: "open" })), by: "coordinator" }]);
+	await waitFor(() => assert.equal(at.screen.queryByText(/^\d+ done$/), null));
+	assert.equal(visible().length, 6);
+});
+
+it("keeps the keyboard's place: into the form, back to its button, and never onto Stop members", async () => {
+	const { page: at } = await opened();
+	const focused = () => document.activeElement?.textContent;
+	const edit = () => at.screen.findByRole("button", { name: "Edit plan" });
+	await at.loaded();
+	for (const leave of ["Cancel", "Save plan"]) {
+		(await edit()).focus();
+		await at.user.keyboard("{Enter}");
+		assert.equal(document.activeElement, await at.screen.findByLabelText("Goal"));
+		at.screen.getByRole("button", { name: leave }).focus();
+		await at.user.keyboard("{Enter}");
+		await edit();
+		await waitFor(() => assert.equal(focused(), "Edit plan"));
+	}
+	await at.loaded();
+	at.screen.getByRole("button", { name: "Approve and start" }).focus();
+	await at.user.keyboard("{Enter}");
+	await at.screen.findByRole("button", { name: "Stop members" });
+	assert.equal(focused(), "Approved");
+	await at.user.keyboard("{Enter}");
+	await at.loaded();
+	assert.equal(calls(at, "stop").length, 0);
+	at.screen.getByRole("button", { name: "Stop members" }).focus();
+	await at.user.keyboard("{Enter}");
+	await at.screen.findByRole("button", { name: "Approve and start" });
+	assert.equal(focused(), "Waiting for your approval");
+	await at.user.keyboard("{Enter}");
+	await at.loaded();
+	assert.equal(calls(at, "approve").length, 1);
+});
+
+it("gives the plan's fields the page's width, and says above Save why it was refused", async () => {
+	const { page: at, now } = await opened();
+	await at.user.click(await at.screen.findByRole("button", { name: "Edit plan" }));
+	const form = document.querySelector("[data-swarm-plan]")!.getBoundingClientRect();
+	for (const label of ["Goal", "Brief of ann"]) {
+		const field = at.screen.getByLabelText(label).getBoundingClientRect();
+		assert.ok(
+			field.width > form.width * 0.9 && field.right <= form.right,
+			`${label}: ${field.width} of ${form.width}`,
+		);
+	}
+	await now(["plan", { ...PLAN, goal: "Another" }]);
+	const save = at.screen.getByRole("button", { name: "Save plan" });
+	await at.user.click(save);
+	const refused = (await at.screen.findByRole("alert")).getBoundingClientRect();
+	assert.ok(refused.height > 0 && refused.bottom <= save.getBoundingClientRect().top);
+});
+
+it("offers to stop a member that still works beside a changed plan's approval", async () => {
+	const { page: at, now } = await opened([APPROVE], "participant", PLAN, "ann");
+	const buttons = () =>
+		at.screen
+			.getAllByRole("button", { name: /Approve and start|Stop members/ })
+			.map((one: HTMLElement) => one.textContent);
+	await at.screen.findByText("Approved");
+	await now([
+		"started",
+		{ revision: 3, base: "abcdef1234", members: PLAN.members.map((one) => ({ ...one, started: true })) },
+	]);
+	await now(["plan", { ...PLAN, goal: "Another" }]);
+	await at.screen.findByText("Waiting for your approval. Members still work.");
+	assert.deepEqual(buttons(), ["Approve and start", "Stop members"]);
+	await at.loaded();
+	await at.user.click(at.screen.getByRole("button", { name: "Stop members" }));
+	await at.screen.findByText("Waiting for your approval");
+	assert.deepEqual(buttons(), ["Approve and start"]);
+	assert.equal(document.activeElement?.textContent, "Waiting for your approval");
+});
+
+it("gives a finger 44 pixels, and a mouse the usual size", async () => {
+	const text = "a long line ".repeat(40).trim();
+	const items = [{ id: "parser", title: "Parse", owner: "ann", status: "done" }];
+	const { page: at } = await opened([
+		["setTasks", { items, by: "coordinator" }],
+		["note", { by: "ann", text }],
+	]);
+	const heights = () =>
+		[...document.querySelectorAll("[data-swarm-board] :is(button, summary)")]
+			.filter((one) => one.checkVisibility())
+			.map((one) => Math.round(one.getBoundingClientRect().height));
+	for (const tab of ["Members", "Board"]) {
+		await at.user.click(await at.screen.findByRole("tab", { name: tab }));
+		await at.setViewport({ width: 1280, height: 900, phone: false });
+		assert.ok(
+			heights().every((height) => height < 44),
+			heights().join(),
+		);
+		await at.setViewport({ width: 390, height: 844, phone: true });
+		assert.ok(
+			heights().every((height) => height >= 44),
+			heights().join(),
+		);
+	}
 });
 
 it("colours a bee by what its member does, in words too", async () => {
