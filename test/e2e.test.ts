@@ -1,7 +1,8 @@
 // A person's buttons with a real session worker process: approving wakes the coordinator, which starts the members;
 // stopping tells it so and stops them.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -202,6 +203,96 @@ for (const point of ["before", "after"] as const)
 		await sleep(2000);
 		assert.equal(await heard(), 1);
 	});
+
+/** The server's calls to a session never come back, from here until it stops; resolves at the first. */
+function silence(): Promise<void> {
+	const reached = Promise.withResolvers<void>();
+	const never = () => {
+		reached.resolve();
+		return new Promise(() => {});
+	};
+	const host = t.host as { root: (act: (ctx: Call) => unknown, ...rest: unknown[]) => unknown };
+	const run = host.root.bind(host);
+	host.root = (act, ...rest) =>
+		run(
+			(ctx) => {
+				const get = ctx.get.bind(ctx) as (...args: unknown[]) => unknown;
+				const instead = (contract: { name?: string }, ...args: unknown[]) =>
+					contract.name === SessionControl.name ? { send: never, stop: never } : get(contract, ...args);
+				return act(Object.assign(ctx, { get: instead }));
+			},
+			...rest,
+		);
+	return reached.promise;
+}
+
+/** A swarm whose member logs a line each second, on a server that stops right after it saved a person's Stop. */
+async function stopCutOff(log: string, start: () => Promise<TestServer>) {
+	const logged = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0);
+	const step = callAnswer("codemode", { code: `await tools.bash({ command: "echo step >> '${log}'; sleep 1" });` });
+	const model = await modelOf(Array.from({ length: 60 }, () => step));
+	session = await planning({ goal: "Check", members: [{ name: "vera", brief: "Check", verifier: true, model }] });
+	await asOwner(async (ctx) => {
+		const send = withTicks(await mainOf(ctx), "send")!;
+		await send.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, ctx);
+		await told("Planned.", ctx);
+		const ref = await swarmOf(ctx);
+		await withTicks(ref, "decide")!.approve({ revision: withTicks(ref, "read")!.swarm.value.revision }, ctx);
+		for (let i = 0; i < 100 && logged() < 2; i++) await sleep(100);
+		await told("Done.", ctx);
+	});
+	const reached = silence();
+	const stopping = asOwner(async (ctx) =>
+		withTicks(await swarmOf(ctx), "decide")!.stop({ conversations: [] }, ctx),
+	).catch(() => {});
+	await reached;
+	t = await start();
+	await stopping;
+	return logged;
+}
+
+/** How often the coordinator's conversation holds `text`. */
+const times = (text: string) =>
+	asOwner(async (ctx) => {
+		const { items } = await withTicks(await mainOf(ctx), "read")!.entries({ limit: 100, order: "descending" }, ctx);
+		return JSON.stringify(items).split(text).length - 1;
+	});
+
+it("carries out a stop that a restart cut off, and tells the coordinator once", async () => {
+	const logged = await stopCutOff(join(dir, "cut"), () => t.restart(context));
+	await asOwner((ctx) => told("A person stopped the members", ctx));
+	await sleep(1500);
+	const steps = logged();
+	await sleep(4000);
+	assert.equal(logged(), steps, "the member works on");
+	t = await t.restart(context);
+	await sleep(2000);
+	assert.equal(await times("A person stopped the members"), 1);
+	assert.equal(logged(), steps);
+});
+
+/** The last version that knows no saved stop. */
+const BEFORE_STOPS = "e9a6c2b";
+const known = spawnSync("git", ["-C", ROOT, "cat-file", "-e", `${BEFORE_STOPS}^{commit}`]).status === 0;
+
+it("leaves a stop to be carried out that an older version takes for no approval", { skip: !known }, async () => {
+	const old = join(dir, "old");
+	mkdirSync(old);
+	const files = execFileSync("git", ["-C", ROOT, "archive", BEFORE_STOPS], { maxBuffer: 2 ** 28 });
+	execFileSync("tar", ["-x", "-C", old], { input: files });
+	symlinkSync(join(ROOT, "node_modules"), join(old, "node_modules"));
+	const before = t;
+	await stopCutOff(join(dir, "older"), async () => {
+		await before.stop(context);
+		return testServer({ plugins: [old, TEST_MODEL_PROVIDER], dataDir: before.dataDir }, context);
+	});
+	const approvals = await times("A person approved the plan");
+	await sleep(3000);
+	assert.deepEqual([approvals, await times("A person approved the plan")], [1, 1]);
+	const { approved } = await asOwner(async (ctx) => withTicks(await swarmOf(ctx), "read")!.swarm.value);
+	assert.equal(approved, false);
+	assert.deepEqual(t.errors, []);
+});
 
 it("stops the members and nobody else, whomever the caller names, also when they leave meanwhile", async () => {
 	const log = join(dir, "log");

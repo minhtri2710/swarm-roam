@@ -17,7 +17,9 @@ subagents.
    - **Members**: who they are, and their briefs.
    - **Graph**: who posted to whom.
 
-   **Stop members** stops them and takes the approval back. Members not started yet wait until you approve again.
+   **Stop members** stops them and takes the approval back. Members not started yet wait until you approve again. A stop
+   that a restart of Pi cut off is carried out once Pi runs again. Whoever may decide on the board may stop a swarm, also
+   without the right to write to the session's agent: stopping is a right of its own.
 4. At the end the agent names the branch with the result, `swarm/<id>/integration`. Merging it into yours is up to you.
 
 ## Let swarms start by themselves
@@ -28,6 +30,8 @@ Swarm. Members then start as soon as an agent has planned them, which uses your 
 - Only a person can change the setting.
 - After **Stop members**, or once you edited a plan, that swarm waits for your approval again. While one of a session's
   swarms waits for you, its new ones wait too.
+- Turning it on also covers a plan that already waits, once the agent plans that swarm again, unless that plan was
+  changed or stopped before.
 - Merging into your branch stays up to you, and tool calls that need your approval still ask.
 
 ## Models by level

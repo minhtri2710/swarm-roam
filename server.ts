@@ -38,6 +38,7 @@ import { EMPTY, revise, reviseAuto, unfinished } from "./src/plan.ts";
 import { checkText, migrated, named, post } from "./src/posts.ts";
 import { approvedText, stoppedText } from "./src/prompts.ts";
 import { applyItems, type JudgedTask, judge } from "./src/tasks.ts";
+import { type Stop, serveUnstopped, Unstopped } from "./src/unstopped.ts";
 import { type Approval, serveUntold, Untold } from "./src/untold.ts";
 
 type Call = Ctx<PiRoamPrincipal>;
@@ -126,8 +127,23 @@ async function maySend(workspace: WorkspaceId, ctx: Call): Promise<void> {
 		throw forbidden("You may not write to this session's agent", { message: messages.message("mayNotSend") });
 }
 
-/** Tells an approval that a server left untold when it stopped, unless it was never saved or no longer stands. */
-async function tellLeft(id: string, { swarm, workspace, revision }: Approval, root: Call): Promise<void> {
+/** Tells the coordinator that a person stopped the swarm, then stops its members. */
+async function stopMembers(workspace: WorkspaceId, thing: SwarmId, now: SwarmState, root: Call): Promise<void> {
+	// The coordinator first: a member's stop is reported to it, and it must know why.
+	const told = await Promise.allSettled([send(workspace, thing, `stopped:${now.revision}`, stoppedText(thing), root)]);
+	const session = await root.get(SessionControl, { session: sessionOf(workspace) });
+	const agent = idOf(AgentKind, (await shown(workspace, AgentKind.name, root)).at(-1)!)!;
+	const { subagents } = withTicks(await root.get(AgentKind.contract, { workspace, thing: agent }), "read")!;
+	const stopped = await Promise.allSettled(
+		(await until(subagents, () => true, root)).rows
+			.filter(({ name }) => now.members.some((member) => member.started && member.name === name))
+			.map(({ conversation }) => session.stop({ conversation }, root)),
+	);
+	for (const each of [...told, ...stopped]) if (each.status === "rejected") throw each.reason;
+}
+
+/** Swarm `swarm` as it is now; undefined: it was removed. */
+async function stateOf(workspace: WorkspaceId, swarm: string, root: Call) {
 	const rowsOf = async () => {
 		const { list } = await root.get(ThingsList, { workspace, kind: SwarmKind.name, from: "" });
 		return (await until(list, () => true, root)).rows;
@@ -138,10 +154,17 @@ async function tellLeft(id: string, { swarm, workspace, revision }: Approval, ro
 		throw error;
 	});
 	const row = rows.find(({ thing }) => thing === swarm);
-	if (row !== undefined) {
-		const thing = idOf(SwarmKind, row)!;
-		const held = await root.get(SwarmKind.contract, { workspace, thing });
-		const now = withTicks(held, "read")!.swarm.value;
+	if (row === undefined) return undefined;
+	const thing = idOf(SwarmKind, row)!;
+	const held = await root.get(SwarmKind.contract, { workspace, thing });
+	return { thing, now: withTicks(held, "read")!.swarm.value };
+}
+
+/** Tells an approval that a server left untold when it stopped, unless it was never saved or no longer stands. */
+async function tellLeft(id: string, { swarm, workspace, revision }: Approval, root: Call): Promise<void> {
+	const found = await stateOf(workspace, swarm, root);
+	if (found !== undefined) {
+		const { thing, now } = found;
 		// Read after the state: an approval saved meanwhile has put its own entry in place of this one, and tells it.
 		const there = (await root.get(Untold, {})).approvals.value[id] !== undefined;
 		if (there && now.approved && now.revision === revision && now.finished === undefined)
@@ -150,22 +173,41 @@ async function tellLeft(id: string, { swarm, workspace, revision }: Approval, ro
 	await (await root.get(Untold, {})).drop({ id }, root);
 }
 
+/** Carries out a stop that a server left when it stopped, unless it was never saved or the swarm moved on since. */
+async function stopLeft(id: string, { swarm, workspace, revision }: Stop, root: Call): Promise<void> {
+	const found = await stateOf(workspace, swarm, root);
+	if (found !== undefined) {
+		const { thing, now } = found;
+		if (!now.approved && now.revision === revision && now.finished === undefined)
+			await stopMembers(workspace, thing, now, root);
+	}
+	await (await root.get(Unstopped, {})).drop({ id }, root);
+}
+
 export default defineFacet((host) => {
 	serveUntold(host);
+	serveUnstopped(host);
 	contribute(host, swarmPlugin.id("tell-left"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		self.onLive(async (live) => {
 			await runtime.value.host.root(async (root) => {
 				const left = Object.entries((await root.get(Untold, {})).approvals.value);
-				await Promise.all(
-					left.map(([id, approval]) =>
+				const stops = Object.entries((await root.get(Unstopped, {})).stops.value);
+				await Promise.all([
+					...left.map(([id, approval]) =>
 						tellLeft(id, approval, root).catch((error) => {
 							// It stays there for the next start.
 							if (live.abortSignal?.aborted !== true)
 								reportError("swarm: telling an approval left by a stopped server", error, live);
 						}),
 					),
-				);
+					...stops.map(([id, stop]) =>
+						stopLeft(id, stop, root).catch((error) => {
+							if (live.abortSignal?.aborted !== true)
+								reportError("swarm: carrying out a stop left by a stopped server", error, live);
+						}),
+					),
+				]);
 			}, live);
 		});
 	});
@@ -223,6 +265,7 @@ export default defineFacet((host) => {
 			const tell = (id: string, text: string, ctx: Context) =>
 				control(ctx, (root) => send(workspace, thing, id, text, root));
 			const untold = self.get(Untold, {});
+			const unstopped = self.get(Unstopped, {});
 			const given = self.get(Gives, { workspace, callerKey: callerKeyOf(caller) }).answers;
 			/** Refuses a swarm that lives above the session it is seen from: that session's agent has no part in it. */
 			const livesHere = async (ctx: Call) => {
@@ -301,28 +344,31 @@ export default defineFacet((host) => {
 				},
 				stop: async (_args, ctx) => {
 					await livesHere(ctx);
-					const { revision, members } = await change(ctx, (now) => {
-						unfinishedOnly(now);
-						now.approved = false;
-						now.revision += 1;
-						return now;
-					});
+					const id = uuidv7();
 					// Once the approval is gone the members stop, also when the person has left or the coordinator isn't reached.
 					await control(BACKGROUND_CONTEXT, async (root) => {
-						// The coordinator first: a member's stop is reported to it, and it must know why.
-						const told = await Promise.allSettled([tell(`stopped:${revision}`, stoppedText(thing), root)]);
-						const session = await root.get(SessionControl, { session: sessionOf(workspace) });
-						const agent = idOf(AgentKind, (await shown(workspace, AgentKind.name, root)).at(-1)!)!;
-						const { subagents } = withTicks(
-							await root.get(AgentKind.contract, { workspace, thing: agent }),
-							"read",
-						)!;
-						const stopped = await Promise.allSettled(
-							(await until(subagents, () => true, root)).rows
-								.filter(({ name }) => members.some((member) => member.started && member.name === name))
-								.map(({ conversation }) => session.stop({ conversation }, root)),
-						);
-						for (const each of [...told, ...stopped]) if (each.status === "rejected") throw each.reason;
+						const save = async (): Promise<SwarmState> => {
+							const before = state.value.value;
+							ruled(() => unfinishedOnly(before));
+							const revision = before.revision + 1;
+							await unstopped.put({ id, stop: { swarm: thing, workspace, revision } }, root);
+							const saved = await change(root, (now) => {
+								unfinishedOnly(now);
+								if (now.revision !== before.revision) return undefined;
+								now.approved = false;
+								now.revision = revision;
+								return now;
+							});
+							// The plan changed meanwhile: the entry must name the revision that is saved.
+							return saved ?? save();
+						};
+						const stopped = await save().catch(async (error) => {
+							await unstopped.drop({ id }, root);
+							throw error;
+						});
+						// One that fails keeps its entry for the next start.
+						await stopMembers(workspace, thing, stopped, root);
+						await unstopped.drop({ id }, root);
 					});
 					return null;
 				},
