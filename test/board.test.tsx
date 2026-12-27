@@ -358,8 +358,8 @@ it("takes no press on a checkbox, Save plan or Cancel for a moment after a remov
 	const { page: at } = await opened();
 	await at.user.click(await button(at, "Edit plan"));
 	await settled();
-	(await button(at, "Remove vera")).click();
-	await waitFor(() => assert.equal(at.screen.queryByLabelText("Brief of vera"), null));
+	(await button(at, "Remove bob")).click();
+	await waitFor(() => assert.equal(at.screen.queryByLabelText("Brief of bob"), null));
 	const [ann] = at.screen.getAllByRole("checkbox");
 	ann!.click();
 	(await button(at, "Save plan")).click();
