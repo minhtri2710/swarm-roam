@@ -72,14 +72,6 @@ export function Board({ held, workspace }: Props) {
 				<Bee crowned large state={bee(COORDINATOR).state} />
 				<Stack gap="small">
 					<Fold lines={3} text={swarm.goal} />
-					<Text className={styles.faded} data-swarm-state="" ref={stateLine} tabIndex={-1}>
-						{swarm.finished !== undefined
-							? t("finished")
-							: swarm.approved
-								? t("running")
-								: t(working ? "draftWorking" : "draft")}
-					</Text>
-					{swarm.finished === undefined ? null : <Fold lines={3} text={swarm.finished} />}
 					{decide === undefined ? null : (
 						<Actions
 							decide={decide}
@@ -91,6 +83,15 @@ export function Board({ held, workspace }: Props) {
 							working={working}
 						/>
 					)}
+					{/* Below the buttons: its length must not move them under the pointer. */}
+					<Text className={styles.faded} data-swarm-state="" ref={stateLine} tabIndex={-1}>
+						{swarm.finished !== undefined
+							? t("finished")
+							: swarm.approved
+								? t("running")
+								: t(working ? "draftWorking" : "draft")}
+					</Text>
+					{swarm.finished === undefined ? null : <Fold lines={3} text={swarm.finished} />}
 				</Stack>
 			</div>
 			<Tabs.Root onValueChange={setPicked} value={picked ?? (draft ? "members" : "board")}>
@@ -260,6 +261,19 @@ function Fold({ text, lines = 4 }: { readonly text: string; readonly lines?: num
 
 type Decide = NonNullable<Props["held"]["can"]["decide"]>;
 
+/** After a change of what the buttons offer, a second press of a double one may still come: it was meant for before. */
+const CALM_MS = 800;
+
+/** Whether a press comes too soon after `offer` changed on the page, or first showed. Nothing shows it. */
+function useTooSoon(offer: string) {
+	const changed = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the time of each change of the offer
+	useLayoutEffect(() => {
+		changed.current = performance.now();
+	}, [offer]);
+	return (event: { readonly timeStamp: number }) => event.timeStamp - changed.current < CALM_MS;
+}
+
 function Actions({
 	swarm,
 	decide,
@@ -284,7 +298,10 @@ function Actions({
 	const action = useAction(decide);
 	const { revision } = swarm;
 	const pressed = useRef<HTMLElement>(null);
+	const stops = swarm.approved || working;
+	const tooSoon = useTooSoon(`${revision} ${swarm.approved} ${stops}`);
 	const press = (step: Parameters<typeof action.run>[0]) => (event: MouseEvent<HTMLElement>) => {
+		if (tooSoon(event)) return;
 		pressed.current = event.currentTarget;
 		void action.run(step);
 	};
@@ -299,13 +316,33 @@ function Actions({
 	return (
 		<>
 			<div className={styles.actions}>
-				{swarm.approved ? null : (
-					<Button onClick={press((ctx) => decide.approve({ revision }, ctx))} pending={action.pending}>
+				<Button
+					autoFocus={edited}
+					disabled={action.pending}
+					hierarchy="tertiary"
+					onClick={(event) => {
+						if (!tooSoon(event)) onEdit();
+					}}
+				>
+					{t("edit")}
+				</Button>
+				{swarm.approved ? (
+					// Keeps the place of Approve, so that Stop has its own and never moves.
+					<Button aria-hidden="true" className={styles.place} disabled key="place">
+						{t("approve")}
+					</Button>
+				) : (
+					<Button
+						key="approve"
+						onClick={press((ctx) => decide.approve({ revision }, ctx))}
+						pending={action.pending}
+					>
 						{t("approve")}
 					</Button>
 				)}
-				{swarm.approved || working ? (
+				{stops ? (
 					<Button
+						className={styles.stop}
 						hierarchy="secondary"
 						onClick={press((ctx) => decide.stop({ conversations }, ctx))}
 						pending={action.pending}
@@ -313,9 +350,6 @@ function Actions({
 						{t("stop")}
 					</Button>
 				) : null}
-				<Button autoFocus={edited} disabled={action.pending} hierarchy="tertiary" onClick={onEdit}>
-					{t("edit")}
-				</Button>
 			</div>
 			<ErrorLine text={action.error} />
 		</>
@@ -338,6 +372,24 @@ function PlanForm({
 	const [revision] = useState(swarm.revision);
 	const [goal, setGoal] = useState(swarm.goal);
 	const [members, setMembers] = useState(swarm.members);
+	const form = useRef<HTMLDivElement>(null);
+	const removed = useRef<number>(undefined);
+	// The next member slides up into the place of one removed.
+	const tooSoon = useTooSoon(String(members.length));
+	useLayoutEffect(() => {
+		if (removed.current === undefined) return;
+		const left = form.current!.querySelectorAll<HTMLElement>("[data-swarm-remove]");
+		(left[removed.current] ?? left[left.length - 1] ?? form.current!.querySelector("textarea"))?.focus({
+			preventScroll: true,
+		});
+		removed.current = undefined;
+	});
+	const remove = (event: MouseEvent<HTMLElement>, name: string) => {
+		if (tooSoon(event)) return;
+		const buttons = [...form.current!.querySelectorAll("[data-swarm-remove]")];
+		removed.current = buttons.indexOf(event.currentTarget);
+		setMembers((now) => now.filter((member) => member.name !== name));
+	};
 	const change = (name: string, to: Partial<Member>) =>
 		setMembers((now) => now.map((member) => (member.name === name ? { ...member, ...to } : member)));
 	const save = async () => {
@@ -346,7 +398,7 @@ function PlanForm({
 		if (saved.kind === "done") onDone();
 	};
 	return (
-		<Stack align="stretch" className={styles.board} data-swarm-plan="" gap="medium">
+		<Stack align="stretch" className={styles.board} data-swarm-plan="" gap="medium" ref={form}>
 			<ControlAndLabel label={t("goal")}>
 				<TextArea autoFocus onValueChange={setGoal} value={goal} />
 			</ControlAndLabel>
@@ -375,9 +427,10 @@ function PlanForm({
 								</label>
 							)}
 							<Button
+								data-swarm-remove=""
 								density="compact"
 								hierarchy="tertiary"
-								onClick={() => setMembers((now) => now.filter((member) => member.name !== name))}
+								onClick={(event) => remove(event, name)}
 							>
 								{t("remove", name)}
 							</Button>
