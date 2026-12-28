@@ -66,7 +66,9 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   that way round stays open.
 - Commands run in a repository made for that one stage, each with the stage's time limit. It lies outside yours, in
   `swarm-stages-<user id>` under the temporary folder of the machine: Node and npm look for packages in every folder
-  above. No stage runs unless that folder is a real one that only you can use. It has the commit with its
+  above. No stage runs unless that folder is a real one that only you can use. macOS clears old files out of the
+  temporary folder now and then. Should it take some from a stage that runs, the stage fails or misses packages: run it
+  again, after your approval where it needs one. It has the commit with its
   history, a copy of the `node_modules` in the change's folder, and as `origin` the address a push goes to. The hooks, settings, other branches and
   replaced objects of your repository are not in it.
 - Installed packages belong to no commit. If commands ran on the same commit with other packages than before, the change
