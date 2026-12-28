@@ -68,13 +68,14 @@ const changeIn = ({ changes }: FlowView, n: number) => {
 const flowNow = (swarm: SwarmId, context: Context) =>
 	chord(async (ctx) => (await getThingWith(SwarmKind, swarm, "read", ctx)).flow.value, context);
 
-type Place = Omit<RunRow, "run" | "ahead" | "started" | "swarm"> & { readonly swarm: SwarmId };
+type Place = Omit<RunRow, "run" | "ahead" | "started" | "reading" | "swarm"> & { readonly swarm: SwarmId };
 
 /**
  * Runs `act` once it is this stage's turn, and holds the turn meanwhile. Its context ends when a person stops the swarm,
  * or when the turn is lost: the link to the server was down, and another took it.
  */
-const inLine = <T>(place: Place, act: (run: string, context: Context) => Promise<T>, context: Context): Promise<T> =>
+type InTurn<T> = (run: string, context: Context, reads: (on: boolean) => Promise<unknown>) => Promise<T>;
+const inLine = <T>(place: Place, act: InTurn<T>, context: Context): Promise<T> =>
 	chord(async (ctx) => {
 		const run = uuidv7();
 		const { swarm } = await getThingWith(SwarmKind, place.swarm, "read", ctx);
@@ -107,7 +108,8 @@ const inLine = <T>(place: Place, act: (run: string, context: Context) => Promise
 				if (place.heavy) await sleep(SETTLE_MS, held.context);
 			} while (!(await seat.start({}, ctx)));
 			lost().catch(() => {});
-			return await act(run, held.context);
+			// Only shown: a stage goes on without it.
+			return await act(run, held.context, (on) => seat.reads({ on }, ctx).catch(() => {}));
 		} catch (error) {
 			throw ended === undefined ? error : invalid("args", `Nothing was recorded. ${ended}`);
 		} finally {
@@ -319,7 +321,7 @@ export function stageTools(
 					const place = { session: session(), swarm, change, stage: name, commit, heavy, lane };
 					await inLine(
 						place,
-						async (run, held) => {
+						async (run, held, reads) => {
 							const repo = await Repo.at(envOf(api), held, folder);
 							const shell = agentShell(api, held, {
 								stage: true,
@@ -351,9 +353,18 @@ export function stageTools(
 									...(approval
 										? {}
 										: {
-												packages: (hash, others) => {
-													packages = hash;
+												packages: async (hash, others) => {
 													above = others;
+													let shown: Promise<unknown> | undefined;
+													const late = setTimeout(() => {
+														shown = reads(true);
+													}, 1_000);
+													try {
+														packages = await hash;
+													} finally {
+														clearTimeout(late);
+														if (shown !== undefined) await shown.then(() => reads(false));
+													}
 												},
 											}),
 									after: async (gitDir) => {

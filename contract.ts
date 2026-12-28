@@ -272,7 +272,11 @@ export type Flow = Static<typeof Flow>;
 
 const RUN = { run: RunId, session: SessionId, swarm: str(), ...DOING, heavy: bool(), lane: bool() };
 /** A stage whose commands wait or run now. `ahead`: how many go first; `lane`: the Lane plugin runs them. */
-export const RunRow = obj({ ...RUN, ahead: int(), started: bool() });
+export const RunRow = obj({
+	...{ ...RUN, ahead: int(), started: bool() },
+	/** It has read the installed packages for a second or more, before its commands begin. */
+	reading: opt(bool()),
+});
 export type RunRow = Static<typeof RunRow>;
 
 /** `at`, `needs`: where an open change stands (`src/changes.ts`); `blockers`: the changes it still waits for. */
@@ -295,8 +299,16 @@ export const ChangeView = obj({
 });
 export type ChangeView = Static<typeof ChangeView>;
 
+/** Why the server leaves a stage's folder: nothing proves whose it is, deleting it failed, or its machine is another. */
+export const Kept = oneOf("unsure", "failed", "away");
+export type Kept = Static<typeof Kept>;
+
 /** `workflows`: the accepted ones, and what this swarm's agent proposes; `changes`: the open ones first, in their order. */
-export const FlowView = obj({ workflows: arr(Workflow), changes: arr(ChangeView), notices: NOTICES });
+export const FlowView = obj({
+	...{ workflows: arr(Workflow), changes: arr(ChangeView), notices: NOTICES },
+	/** Folders of killed stages that stay, each with a copy of git settings. */
+	kept: opt(arr(obj({ path: str(), why: Kept }))),
+});
 export type FlowView = Static<typeof FlowView>;
 
 const By = str({ min: 1, max: 200 });
@@ -479,7 +491,7 @@ export const Run = swarmPlugin.remote("run", {
 	admission: obj({}),
 	state: { turn: obj({ ahead: int(), started: bool() }) },
 	/** Says that it starts now; false, and nothing may run, while another goes first. */
-	methods: { start: method(obj({}), bool()) },
+	methods: { start: method(obj({}), bool()), reads: method(obj({ on: bool() })) },
 });
 
 export type SwarmId = IdOf<typeof SwarmKind>;

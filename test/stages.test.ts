@@ -722,3 +722,35 @@ it("runs no package of the repository in a stage with an approval, and none wher
 		rmSync(at, { recursive: true });
 	}
 });
+
+it("says that it reads the installed packages when that takes longer", async () => {
+	const at = join(dir, "node_modules");
+	mkdirSync(at);
+	writeFileSync(join(at, "x.js"), "");
+	writeFileSync(join(dir, ".git/info/exclude"), "node_modules\n");
+	const bin = realpathSync(mkdtempSync(join(tmpdir(), "swarm-slow-")));
+	writeFileSync(join(bin, "find"), '#!/bin/sh\nsleep 1\nexec /usr/bin/find "$@"\n', { mode: 0o755 });
+	await accepted("Reading", [{ ...STAGES[2]!, commands: ["sleep 2"], heavy: false }, STAGES[3]!]);
+	const before = process.env.PATH;
+	try {
+		const { n, sha } = await made("Reading", () => {});
+		process.env.PATH = `${bin}:${before}`;
+		const done = main<Done>(stage(n, "Suite", sha));
+		const seen: string[] = [];
+		let ended = false;
+		void done.finally(() => {
+			ended = true;
+		});
+		while (!ended) {
+			const run = await asOwner(async (_to, flow) => flow().changes.find((one) => one.n === n)!.run);
+			const now = run === undefined ? "none" : run.reading ? "reads" : "runs";
+			if (seen.at(-1) !== now) seen.push(now);
+			await new Promise((go) => setTimeout(go, 50));
+		}
+		assert.equal((await done).result.pass, true);
+		assert.match(seen.join(" "), /^(none )?runs reads runs( none)?$/);
+	} finally {
+		process.env.PATH = before;
+		for (const made of [at, bin]) rmSync(made, { recursive: true });
+	}
+});

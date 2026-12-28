@@ -57,7 +57,7 @@ export type StageRun = {
 	 * Has `node_modules` copied in, and is told a hash of it before the commands begin (empty: there is none), and which
 	 * others lie above the folder, where programs look too. Without this a stage with any of those doesn't run.
 	 */
-	readonly packages?: (hash: string, above: readonly string[]) => void;
+	readonly packages?: (hash: Promise<string>, above: readonly string[]) => unknown;
 	/** Once all commands passed, while the folder is there. */
 	readonly after?: (gitDir: string) => Promise<void>;
 };
@@ -564,10 +564,10 @@ export class Repo {
 			if (stage?.packages !== undefined) {
 				const how = { script: PACKAGES, timeout: COPY_TIMEOUT_S };
 				const there = !bare && (await this.exists(`${path}/node_modules`));
-				stage.packages(
-					there ? await this.frozen(path, settingsOf(gitDir), [`${gitDir}/swarm-packages`], how) : "",
-					above,
-				);
+				const hash = there
+					? this.frozen(path, settingsOf(gitDir), [`${gitDir}/swarm-packages`], how)
+					: Promise.resolve("");
+				await Promise.all([hash, stage.packages(hash, above)]);
 			}
 			for (const command of commands) {
 				const ran = await shell(command, `${path}/${this.prefix}`, stage ? gitDir : undefined);

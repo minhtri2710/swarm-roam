@@ -8,6 +8,7 @@ import {
 	map,
 	method,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	reportError,
 	type Static,
@@ -20,12 +21,13 @@ import {
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { type ExecutionEnv, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { type MachineKeep, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
-import { StageFolder } from "../contract.ts";
+import { Kept, StageFolder } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import { ownerOf, STAGE } from "./git.ts";
 import { settingsOf } from "./shell.ts";
 
-const Held = obj({ swarm: str(), workspace: WorkspaceId, folder: StageFolder });
+/** `kept`: why it stays, once it could not be cleared. */
+const Held = obj({ swarm: str(), workspace: WorkspaceId, folder: StageFolder, kept: opt(Kept) });
 type Held = Static<typeof Held>;
 
 const Stored = swarmPlugin.document("stage-folders", {
@@ -42,6 +44,7 @@ export const Folders = swarmPlugin.local("stage-folders-store", {
 	members: {
 		folders: map(Held),
 		put: method(Held),
+		keep: method(obj({ id: str(), why: Kept })),
 		drop: method(obj({ id: str() })),
 	},
 });
@@ -57,6 +60,13 @@ export function serveFolders(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx);
 				return null;
 			},
+			keep: async ({ id, why }, ctx) => {
+				await stored.change((draft) => {
+					const held = draft.folders[id];
+					if (held !== undefined) held.kept = why;
+				}, ctx);
+				return null;
+			},
 			drop: async ({ id }, ctx) => {
 				await stored.change((draft) => {
 					delete draft.folders[id];
@@ -65,6 +75,15 @@ export function serveFolders(host: FacetHost<PiRoamPrincipal>): void {
 			},
 		};
 	});
+}
+
+/** Why a folder is not even tried. */
+class Stays extends Error {
+	readonly why: Kept;
+	constructor(path: string, why: Kept, words: string) {
+		super(`${path} stays, with a copy of git settings that may hold a password: ${words}`);
+		this.why = why;
+	}
 }
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
@@ -85,8 +104,7 @@ export async function clearLeft(env: ExecutionEnv, { id, path }: StageFolder, co
 		const removed = await env.remove(at, { recursive, force: true }, context);
 		if (!removed.ok) throw removed.error;
 	};
-	const leave = (why: string) =>
-		new Error(`${path} stays, with a copy of git settings that may hold a password: ${why}`);
+	const leave = (words: string) => new Stays(path, "unsure", words);
 	const parent = path.slice(0, path.lastIndexOf("/"));
 	if (!new RegExp(`^/.+/swarm-stages-\\d+/${STAGE}${UUID}$`).test(path)) throw leave("it is not where stages run");
 	const kind = await kindOf(path);
@@ -126,26 +144,32 @@ const LOOK_MS = 3_000;
 
 /** Clears what killed workers left, also those of a server before this one, as long as `live` goes on. */
 export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => MachineKeep, live: Context): Promise<void> {
-	const { folders, drop } = await root.get(Folders, {});
+	const { folders, keep: mark, drop } = await root.get(Folders, {});
 	const things = await root.get(Things, {});
 	const here = await root.get(OneThing, { kind: ThisDevice.name });
 	const known = new Set<string>();
-	/** Gone at the last look; and failed once, or twice: then only the next stage has them tried again. */
+	/** Gone at the last look; and failed once, or twice: then they are tried again with the next stage, or after a while. */
 	const [gone, once, failed] = [new Set<string>(), new Set<string>(), new Set<string>()];
+	let looks = 0;
 	const clear = async ({ workspace, folder }: Held) => {
 		const machine = folder.machine as ThingId;
 		// Elsewhere another Pi may have the same record, from a copy of this one's data.
-		if (folder.host !== hostname() && machine !== (await until(here.thing, (id) => id !== "", live)))
-			throw new Error(`${folder.path} stays: ${folder.host} made it, where its stage may still run`);
+		const elsewhere = folder.host !== hostname() && machine !== (await until(here.thing, (id) => id !== "", live));
 		const reach = (at: WorkspaceId) => reachMachine(things, keep(), at, machine, live);
 		const host = (await reach(workspace)) ?? (await reach(await things.pi({}, live)));
-		if (host === undefined) throw new Error(`${folder.path} stays: its machine can't be reached`);
+		if (host === undefined) throw new Stays(folder.path, "away", "its machine can't be reached");
+		if (elsewhere) {
+			const found = await host.env.exists(folder.path, live);
+			if (found.ok && !found.value) return;
+			throw new Stays(folder.path, "away", `${folder.host} made it, where its stage may still run`);
+		}
 		await clearLeft(host.env, folder, live);
 	};
 	for (;;) {
 		await until(folders, (all) => Object.keys(all).length > 0, live);
 		const all = Object.entries(folders.value);
-		if (all.some(([id]) => !known.has(id))) failed.clear();
+		// A person may have deleted one meanwhile.
+		if (all.some(([id]) => !known.has(id)) || ++looks % 10 === 0) failed.clear();
 		for (const [id, held] of all) {
 			known.add(id);
 			if (failed.has(id) || runs(held.folder.pid)) continue;
@@ -164,7 +188,10 @@ export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => Machin
 					continue;
 				}
 				failed.add(id);
+				const why = error instanceof Stays ? error.why : "failed";
+				if (held.kept === why) continue;
 				reportError("swarm: clearing the folder of a stage whose worker was killed", error, live);
+				await mark({ id, why }, root);
 			}
 		}
 		await sleep(LOOK_MS, live);

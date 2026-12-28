@@ -99,6 +99,23 @@ async function pi(name: string, bin?: string) {
 }
 
 let other: Awaited<ReturnType<typeof pi>>;
+/** Kills that Pi's server, and waits until it is gone: another starts on its data only then. */
+const killed = ({ child }: Awaited<ReturnType<typeof pi>>) =>
+	new Promise<void>((done) => {
+		child.once("exit", () => done());
+		child.kill("SIGKILL");
+	});
+/** Starts a server on the data of a killed Pi; `flow`: what its board shows. */
+async function again({ dataDir, session, thing }: Awaited<ReturnType<typeof pi>>) {
+	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], dataDir }, context);
+	const link = await t.client(await owner(t, context), context);
+	const flow = () =>
+		link.root(async (ctx) => {
+			const ref = await ctx.get(SwarmKind.contract, { workspace: session, thing: thing as SwarmId });
+			return withTicks(ref, "read")!.flow.value;
+		}, context);
+	return { t, flow };
+}
 
 it(
 	"clears the folder a killed worker left, and none of another Pi whose stage runs",
@@ -119,7 +136,7 @@ it(
 	"clears the folder a killed server left once it starts again, and still asks a person",
 	{ timeout: 100_000 },
 	async () => {
-		other.child.kill("SIGKILL");
+		await killed(other);
 		const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], dataDir: other.dataDir }, context);
 		try {
 			assert.equal(await gone(other.folder, 30_000), true, "after the server was killed");
@@ -168,3 +185,32 @@ i=0; while [ $i -lt 400 ]; do : > "$3/$i"; i=$((i + 1)); sleep 0.1; done
 		assert.equal(await gone(folder, 10_000), true, "at the second try");
 	},
 );
+
+it("shows the folder it can't clear, until a person deleted it", { timeout: 110_000 }, async () => {
+	const bin = temp("swarm-kill-bin-");
+	writeFileSync(
+		join(bin, "cp"),
+		`#!/bin/sh
+mkdir -p "$3/locked" && : > "$3/locked/x" && chmod 555 "$3/locked"
+echo "$(ps -o ppid= -p "$(ps -o pgid= -p $$ | tr -d ' ')" | tr -d ' ') $(pwd -P) $$" > "$OUT.new" && mv "$OUT.new" "$OUT"
+sleep 40
+`,
+	);
+	chmodSync(join(bin, "cp"), 0o755);
+	const one = await pi("kept", bin);
+	await killed(one);
+	const { t, flow } = await again(one);
+	try {
+		const kept = async (there: boolean, ms: number) => {
+			for (const end = Date.now() + ms; Date.now() < end && ((await flow()).kept !== undefined) !== there; )
+				await settled();
+			return (await flow()).kept;
+		};
+		assert.deepEqual(await kept(true, 30_000), [{ path: one.folder, why: "failed" }]);
+		chmodSync(join(one.folder, "node_modules/locked"), 0o755);
+		rmSync(one.folder, { recursive: true });
+		assert.equal(await kept(false, 40_000), undefined);
+	} finally {
+		await t.close(context);
+	}
+});

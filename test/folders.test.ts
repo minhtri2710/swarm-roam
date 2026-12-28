@@ -47,6 +47,7 @@ it("leaves whatever isn't provably that stage's folder", async () => {
 	const link = join(own, `_stage-${other.id}`);
 	symlinkSync(other.path, link);
 	await assert.rejects(clear({ ...other, path: link }), /stays.*password.*a link/);
+	await assert.rejects(clear({ ...other, path: link }), { why: "unsure" });
 	const inner = made();
 	renameSync(join(inner.path, ".git"), join(dir, "moved"));
 	symlinkSync(join(dir, "moved"), join(inner.path, ".git"));

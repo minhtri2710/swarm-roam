@@ -56,6 +56,7 @@ import {
 	waiting,
 	withSettings,
 } from "./changes.ts";
+import { Folders } from "./folders.ts";
 import { decidedText, droppedText, workflowText } from "./prompts.ts";
 import { ruled } from "./ruled.ts";
 import { Runs } from "./runs.ts";
@@ -159,6 +160,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 	const stored = FlowValue.at(self, thing);
 	const store = self.get(Workflows, {});
 	const { rows } = self.get(Runs, {});
+	const { folders } = self.get(Folders, {});
 
 	const unfinished = () => {
 		if (swarm().finished !== undefined) throw new Error("This swarm is finished");
@@ -327,9 +329,12 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			}, ctx),
 		members: {
 			flow: () =>
-				self.derive([stored.value, store.workflows, rows], ([flow, workflows, runs]) =>
-					viewOf(thing, flow, workflows, runs),
-				),
+				self.derive([stored.value, store.workflows, rows, folders], ([flow, workflows, runs, all]) => {
+					const kept = Object.values(all).flatMap(({ swarm, folder: { path }, kept: why }) =>
+						swarm === thing && why !== undefined ? [{ path, why }] : [],
+					);
+					return { ...viewOf(thing, flow, workflows, runs), ...(kept.length === 0 ? {} : { kept }) };
+				}),
 			decideStage: async (
 				args: {
 					change: number;
