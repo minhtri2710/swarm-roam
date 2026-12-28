@@ -85,6 +85,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   another sign-in needs a new commit and a new approval.
 - This is no sandbox. An agent runs as you and can write any file, the stage's copy too, and another plugin's code in the
   session can report a result or a checklist under a member's name. Neither can approve a stage.
+- Programs are found through your `PATH`, and `ssh` reads your `~/.ssh/config`. Whoever can write there as you, an agent's
+  `bash` included, can send an approved push elsewhere, and the question whether it arrived is fooled the same way.
 - What a command leaves running in the background ends with it. Only a process that made a session of its own (`setsid`)
   can live on.
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
