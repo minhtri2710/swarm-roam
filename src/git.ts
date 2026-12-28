@@ -84,6 +84,8 @@ const idOf = (address: string, sha: string) => scryptSync(address, sha, 16).toSt
 const NEEDED =
 	/^(?:credential|url|http|ssh|user|author|committer|protocol|safe)\.|^core\.(?:sshcommand|askpass|gitproxy)$/i;
 
+const SIGN_IN = /^(?:credential|http|ssh)\.|^core\.(?:sshcommand|askpass)$/i;
+
 /** One setting as git reads it from a file. Without a value it is a switch that is on. */
 function setting(key: string, value: string | undefined): string {
 	const [first, last] = [key.indexOf("."), key.lastIndexOf(".")];
@@ -206,6 +208,16 @@ export class Repo {
 			text += setting(key, end === -1 ? undefined : one.slice(end + 1));
 		}
 		return text;
+	}
+
+	/** The names of settings for signing in that only this repository has, so no stage does. Not whole: one can hold a password. */
+	async ownSignIn(): Promise<string[]> {
+		const { stdout } = await this.ran(this.main, ["config", "--null", "--name-only", "--list", "--show-scope"]);
+		const fields = stdout.split("\0");
+		const own = fields.filter(
+			(key, i) => i % 2 === 1 && /^(?:local|worktree)$/.test(fields[i - 1]!) && SIGN_IN.test(key),
+		);
+		return [...new Set(own.map((key) => `${key.slice(0, key.indexOf("."))}${key.slice(key.lastIndexOf("."))}`))];
 	}
 
 	/** Where a push to origin from `dir` goes, as git resolves it. */

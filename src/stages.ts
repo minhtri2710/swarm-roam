@@ -40,6 +40,10 @@ import { agentShell, LANE, markOf } from "./shell.ts";
 
 const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
 
+/** What git, curl or ssh say when a remote takes nobody without a sign-in, or not this one. */
+const NO_SIGN_IN =
+	/authentication failed|could not read (?:username|password)|permission denied \(|returned error: 40[13]|host key verification failed/i;
+
 /** Longer than a watcher (`shell.ts`) takes to notice that the worker of the last heavy run was killed. */
 const SETTLE_MS = 2_000;
 
@@ -332,6 +336,14 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								empty.length === 0
 									? []
 									: [`A stage has no submodules, their folders are empty: ${empty.slice(0, 5).join(", ")}`];
+							if (failed !== undefined && failed.exitCode !== null) {
+								const refused = NO_SIGN_IN.test(failed.output);
+								const own = refused || /\bpush\b/.test(failed.command) ? await repo.ownSignIn() : [];
+								if (own.length > 0)
+									said.unshift(
+										`${refused ? "The push had no sign-in" : "A possible reason"}: only the repository's own git settings name one (${own.join(", ")}), which a stage doesn't have. Set it in your global git settings`,
+									);
+							}
 							const output = [...said, ran.output].filter(Boolean).join("\n");
 							const result = { pass: failed === undefined, ...ran, output };
 							// They ran, so it is recorded, also when the swarm was stopped at that moment.

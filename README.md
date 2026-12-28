@@ -70,7 +70,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - Of your own git settings a stage gets a copy, taken before the push address is compared with the one you approved, and
   only of those for signing in, reaching the remote and your name (`credential`, `url`, `http`, `ssh`, `user` and the
   like). Changing yours while a command runs changes nothing. The copy lies in the stage's repository, readable only by
-  you, and goes with it. A sign-in that only the repository's own settings name is not in it.
+  you, and goes with it. A sign-in that only the repository's own settings name is not in it: a push that fails
+  then says so. Set it in your global settings.
 - Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files
   that need a git filter, as Git LFS does, runs no commands and says so. Folders of submodules are empty, which the result
   says.

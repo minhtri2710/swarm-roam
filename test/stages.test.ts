@@ -12,6 +12,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -558,4 +559,45 @@ it("looks whether a push arrived at every address, and lets no other run pass fo
 	assert.equal((await now()).status, "done");
 	git(dir, "config", "--unset-all", "remote.origin.pushurl");
 	rmSync(other, { recursive: true });
+});
+
+it("says when a push may have failed for want of a sign-in only the repository's own settings name", async () => {
+	const asks = createServer((_request, response) => {
+		response.writeHead(401, { "WWW-Authenticate": 'Basic realm="x"' }).end();
+	});
+	await new Promise<void>((done) => asks.listen(0, "127.0.0.1", done));
+	const before = readFileSync(settings, "utf8");
+	// No helper of this machine is asked.
+	writeFileSync(settings, `${before}[credential]\n\thelper =\n`);
+	const own = "credential.http://ann:hunter2@127.0.0.1.helper";
+	git(dir, "config", own, "!false");
+	try {
+		const { port } = asks.address() as { port: number };
+		git(dir, "remote", "set-url", "--push", "origin", `http://127.0.0.1:${port}/a.git`);
+		const outputs: string[] = [];
+		for (const [name, command] of [
+			["Asks", "git push -q origin HEAD:main"],
+			["Fails", "git push -q origin nowhere:main"],
+			["Else", "echo no; exit 1"],
+		] as const) {
+			await accepted(name, [{ ...STAGES[3]!, commands: [command] }]);
+			const { n, sha } = await made(name, () => {});
+			await decide(n, "Push", sha);
+			const { result } = await main<Done>(stage(n, "Push", sha));
+			assert.equal(result.pass, false);
+			outputs.push(result.output!);
+			await dropped(n);
+		}
+		const [asked, failed, other] = outputs;
+		assert.match(asked!, /^The push had no sign-in: .*own git settings name one \(credential\.helper\)/);
+		assert.match(failed!, /^A possible reason: .*own git settings name one \(credential\.helper\)/);
+		assert.match(other!, /\bno$/);
+		assert.doesNotMatch(other!, /own git settings/);
+		assert.doesNotMatch(outputs.join(), /hunter2/);
+	} finally {
+		asks.close();
+		git(dir, "config", "--unset", own);
+		git(dir, "config", "--unset-all", "remote.origin.pushurl");
+		writeFileSync(settings, before);
+	}
 });
