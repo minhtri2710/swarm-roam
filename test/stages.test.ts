@@ -148,7 +148,13 @@ const decide = (
 	stage: string,
 	commit: string,
 	decision: "approved" | "sentBack" | "goOn" = "approved",
-) => asOwner((to, _flow, ctx) => to.decideStage({ change, stage, commit, decision }, ctx));
+) =>
+	asOwner((to, flow, ctx) => {
+		const seen = flow()
+			.changes.find(({ n }) => n === change)!
+			.evidence.at(-1)!.n;
+		return to.decideStage({ change, stage, commit, seen, decision }, ctx);
+	});
 /** Has a member run `code`; its answer. */
 async function member<A>(name: string, code: string): Promise<A> {
 	const result = queued<A>(name, code);
@@ -330,6 +336,52 @@ it("runs one heavy command at a time, without the Lane plugin", async () => {
 	assert.deepEqual([...seen].sort(), [0, 1]);
 	for (const n of [6, 7]) await main(change({ change: n, drop: true }));
 });
+
+it(
+	"ends commands that run out of time, with all they started, says so and frees the line",
+	{ timeout: 110_000 },
+	async () => {
+		const child = join(remote, "child");
+		const next = join(remote, "next");
+		const heavy = (command: string, minutes: number) => [{ ...STAGES[2]!, commands: [command], minutes }, STAGES[3]!];
+		const late = heavy(`(sleep 300; true) & echo $! > '${child}'; echo begun; sleep 300`, 1);
+		const ready: string[] = [];
+		for (const [name, stages, n] of [
+			["Late", late, 8],
+			["Next", heavy(`touch '${next}'`, 1), 9],
+		] as const) {
+			await main(`return await ${T}workflow(${JSON.stringify({ swarm, propose: { name, stages, why: "So" } })})`);
+			await asOwner((to, _flow, ctx) => to.decideWorkflow({ name, version: 1, accept: true }, ctx));
+			await main(change({ title: name, workflow: name }));
+			const { commits } = await main<ChangeView>(change({ change: n, commit: "HEAD" }));
+			ready.push(`${T}stage(${JSON.stringify({ swarm, change: n, stage: "Suite", commit: commits[0]!.sha })})`);
+		}
+		const alive = (pid: number) => {
+			try {
+				return process.kill(pid, 0);
+			} catch {
+				return false;
+			}
+		};
+		const since = Date.now();
+		const both = main<Done[]>(`const late = ${ready[0]};
+await tools.bash({ command: "while [ ! -e '${child}' ]; do sleep 0.1; done" });
+return await Promise.all([late, ${ready[1]}]);`);
+		for (let i = 0; i < 300 && !existsSync(child); i++) await new Promise((done) => setTimeout(done, 100));
+		const pid = Number(readFileSync(child, "utf8"));
+		assert.equal(alive(pid), true);
+		await new Promise((done) => setTimeout(done, 3000));
+		assert.equal(existsSync(next), false);
+		const [first, second] = await both;
+		assert.ok(Date.now() - since > 59_000);
+		assert.deepEqual([first!.result.pass, first!.result.exitCode, first!.change.needs], [false, null, "fix"]);
+		assert.match(first!.result.output!, /timed out after 60 seconds/);
+		assert.equal(alive(pid), false);
+		assert.deepEqual([second!.result.pass, existsSync(next)], [true, true]);
+		assert.doesNotMatch(git(dir, "worktree", "list"), /_check-/);
+		for (const n of [8, 9]) await main(change({ change: n, drop: true }));
+	},
+);
 
 it("goes through the Lane plugin for heavy commands where that is there, and only for those", async () => {
 	assert.equal(existsSync(log), false);

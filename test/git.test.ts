@@ -269,3 +269,15 @@ it("keeps every lock when git doesn't remove the worktree: someone's own, and a 
 	assert.match((await repo.remove(theirs)) ?? "", /locked/);
 	assert.match(git(dir, "worktree", "list", "--porcelain"), /^locked mine$/m);
 });
+
+it("counts a commit's lines against the remote's main branch, and says in plain words what is missing", async () => {
+	const sha = commit(dir, "b.txt", "one\ntwo\n");
+	await assert.rejects(repo.lines(sha), /has no remote named "origin".*git remote add origin/);
+	const remote = realpathSync(mkdtempSync(join(tmpdir(), "swarm remote ")));
+	dirs.push(remote);
+	git(remote, "init", "--bare", "-b", "main");
+	git(dir, "remote", "add", "origin", remote);
+	await assert.rejects(repo.lines(sha), /"origin" has no main branch here.*git fetch origin/);
+	git(dir, "push", "origin", `${base}:refs/heads/main`);
+	assert.equal(await repo.lines(sha), 2);
+});

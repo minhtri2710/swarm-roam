@@ -124,7 +124,12 @@ export class Repo {
 			// A binary file has "-" for both.
 			return (stat.match(/^\d+\t\d+/gm) ?? []).flatMap((line) => line.split("\t")).reduce((n, one) => n + +one, 0);
 		}
-		throw new Error(`${this.top} has no main branch of a remote named origin, which changes are pushed to`);
+		const { code } = await this.ran(this.main, ["remote", "get-url", "origin"]);
+		throw new Error(
+			code === 0
+				? `The remote "origin" has no main branch here (${this.top}). Run git fetch origin, or push a main branch first`
+				: `${this.top} has no remote named "origin", where changes are pushed to. Add it with git remote add origin <address>, then run git fetch origin`,
+		);
 	}
 
 	branch(name: string): Promise<string | undefined> {
