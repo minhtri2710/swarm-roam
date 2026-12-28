@@ -130,6 +130,12 @@ export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage):
 export const sameTarget = (a: Target, b: Target) =>
 	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
 
+/** Whether stage `name` may do what can't be done twice: one that comes with the push or after it, or needs an approval. */
+export function acts(stages: readonly Stage[], name: string): boolean {
+	const at = stages.findIndex((stage) => stage.name === name);
+	return stages[at]?.approval === true || stages.slice(0, at + 1).some(({ waits }) => waits);
+}
+
 /** Whether `begun`, of whatever change, is of the repository and push addresses the newest commit of `change` has. */
 export function sameWork(changes: readonly Change[], change: Change, begun: Flow["begun"][number]): boolean {
 	const other = changes.find(({ n }) => n === begun.change)!;

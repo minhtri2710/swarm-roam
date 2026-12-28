@@ -34,6 +34,7 @@ import { messages } from "../messages.ts";
 import { swarmPlugin } from "../plugin.ts";
 import {
 	accepted,
+	acts,
 	blockers,
 	changeOf,
 	checkStages,
@@ -263,6 +264,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		const one = changeOf(next.changes, doing.change);
 		const beside = next.begun.find(
 			(begun) =>
+				acts(stagesIn(one), name) &&
 				begun.change !== one.n &&
 				begun.stage === name &&
 				begun.commit === doing.commit &&
@@ -452,10 +454,9 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					const begun = next.begun.find((one) => one.run === run);
 					if (begun === undefined) return;
 					const stages = stagesOf(store.workflows.value, next.changes.find(({ n }) => n === begun.change)!);
-					const at = stages.findIndex(({ name }) => name === begun.stage);
+
 					// A check that was ended may just run again; what comes with the push or after it may have done its work.
-					const acts = stages[at]!.approval || stages.slice(0, at + 1).some(({ waits }) => waits);
-					if (!began || !acts) next.begun = next.begun.filter((one) => one !== begun);
+					if (!began || !acts(stages, begun.stage)) next.begun = next.begun.filter((one) => one !== begun);
 				}, ctx);
 				return null;
 			},

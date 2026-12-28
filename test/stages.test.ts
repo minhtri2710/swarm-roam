@@ -366,7 +366,9 @@ ${change({ change: n, commit: "HEAD" })}`,
 		assert.match(await refused(stage(n, "Push", sha)), new RegExp(`would push to ${other} now`));
 		url(remote);
 		assert.deepEqual([head(), git(other, "for-each-ref")], [before, ""]);
-		await main(change({ change: n, drop: true }));
+		// The first command of a push ran in the second one.
+		if (name === "Sneaky") assert.match(await refused(change({ change: n, drop: true })), /only a person drops it/);
+		await asOwner((to, _flow, ctx) => to.dropChange({ change: n }, ctx));
 	}
 	rmSync(other, { recursive: true });
 });
@@ -387,6 +389,8 @@ it(
 			await main(`return await ${T}workflow(${JSON.stringify({ swarm, propose: { name, stages, why: "So" } })})`);
 			await asOwner((to, _flow, ctx) => to.decideWorkflow({ name, version: 1, accept: true }, ctx));
 			await main(change({ title: name, workflow: name }));
+			// Each its own: one that ran out of time in the first is not taken in the second.
+			git(dir, "commit", "-q", "--allow-empty", "-m", name);
 			const { commits } = await main<ChangeView>(change({ change: n, commit: "HEAD" }));
 			ready.push(`${T}stage(${JSON.stringify({ swarm, change: n, stage: "Suite", commit: commits[0]!.sha })})`);
 		}

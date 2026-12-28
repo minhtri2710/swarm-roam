@@ -113,12 +113,15 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 		if (env === undefined) throw invalid("args", "You work in no folder, so you can't reach a git repository");
 		return env;
 	};
-	/** Says that `run` gave no result, and whether a command of it began. Unsaid, it counts as one that may have run. */
-	const ended = async (api: ToolExecutionApi, swarm: SwarmId, run: string, mark: string) => {
+	/**
+	 * Says that `run` gave no result, and whether a command of it began. Unsaid, it counts as one that may have run.
+	 * `context`: the call's, which goes on when a person stops the swarm. Only such a one leads to the server.
+	 */
+	const ended = async (api: ToolExecutionApi, swarm: SwarmId, run: string, mark: string, context: Context) => {
 		const say = async () => {
 			const there = await envOf(api).exists(mark, BACKGROUND_CONTEXT);
 			const began = !there.ok || there.value;
-			await work(swarm, BACKGROUND_CONTEXT, (to, ctx) => to.cut({ run, began }, ctx));
+			await work(swarm, context, (to, ctx) => to.cut({ run, began }, ctx));
 		};
 		// The link may be down, and the call must end.
 		await Promise.race([say().catch(() => {}), sleep(5_000, BACKGROUND_CONTEXT)]);
@@ -275,7 +278,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 									const target = { folder, pushes: await repo.pushes(commit, at), commands };
 									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
 									return shell(command, at, began).catch(async (error) => {
-										await ended(api, swarm, run, began!);
+										await ended(api, swarm, run, began!, context);
 										throw error;
 									});
 								},
