@@ -168,7 +168,7 @@ const changes = () =>
 type Decides = { decideStage(args: object, ctx: Call): Promise<unknown> };
 type Work = NonNullable<ReturnType<typeof workOf>>;
 const workOf = (ref: Awaited<ReturnType<typeof newOf>>) => withTicks(ref, "work");
-const PUSHES = { pushes: ["https://example.com/r"] };
+const PUSHES = { pushes: [{ address: "https://example.com/r", id: "r" }] };
 const TARGET = { folder: "/r", ...PUSHES, commands: ["git push"] };
 const LINES = { sha: "a".repeat(40), lines: 1, contains: [], ...PUSHES, by: "coordinator", conversation: "1" as never };
 

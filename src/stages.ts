@@ -140,7 +140,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 		const own = await Repo.at(envOf(api), context).catch(() => undefined);
 		const sha = await (own?.main === repo.main ? own : repo).commit(name);
 		return {
-			...{ sha, lines: await repo.lines(sha), pushes: await repo.pushes() },
+			...{ sha, lines: await repo.lines(sha), pushes: await repo.pushes(sha) },
 			contains: await repo.contained(sha, others),
 		};
 	};
@@ -272,7 +272,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								commit,
 								commands,
 								async (command, at, began) => {
-									const target = { folder, pushes: await repo.pushes(at), commands };
+									const target = { folder, pushes: await repo.pushes(commit, at), commands };
 									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
 									return shell(command, at, began).catch(async (error) => {
 										await ended(api, swarm, run, began!);

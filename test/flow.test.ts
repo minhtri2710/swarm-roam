@@ -87,7 +87,7 @@ const CONVERSATIONS = ["", "coordinator", "ann", "vera"];
 const caller = (name: string) => ({ name, conversation: String(CONVERSATIONS.indexOf(name)) as never });
 const said = () => [...heard.values()].filter((text) => !text.startsWith("Approved:"));
 
-const ORIGIN = { pushes: ["https://example.com/repo"] };
+const ORIGIN = { pushes: [{ address: "https://example.com/repo", id: "r" }] };
 const flowOf = (swarm: SwarmId) => agents(swarm, async (work) => work.flow.value);
 const propose = (swarm: SwarmId, name = "Release", stages = STAGES) =>
 	agents(swarm, (work, ctx) => work.propose({ name, stages, why: "So", by: "coordinator" }, ctx));
@@ -431,7 +431,12 @@ it("takes a decision only on the evidence the person saw", async () => {
 it("approves only the repository, push address and command shown, and lets no other run", async () => {
 	const swarm = await pushing("Target");
 	const seen = await lastSeen(swarm);
-	const others = [{ folder: "/other" }, { pushes: ["https://example.com/other"] }, { commands: ["git push -f"] }];
+	const others = [
+		{ folder: "/other" },
+		{ pushes: [{ address: "https://example.com/other", id: "o" }] },
+		{ pushes: [{ ...ORIGIN.pushes[0]!, id: "another sign-in" }] },
+		{ commands: ["git push -f"] },
+	];
 	for (const other of others)
 		await as(boss, swarm, (decide, ctx) =>
 			refused(

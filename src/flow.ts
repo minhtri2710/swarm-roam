@@ -415,7 +415,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					const stage = commands(next, doing, run);
 					if (!sameTarget(target, targetOf(changeOf(next.changes, doing.change), stage)))
 						throw new Error(
-							`Change ${doing.change} would push to ${target.pushes.join(", ")} now, not where it did when its commit was submitted: put that back, or make a new commit, an empty one will do`,
+							`Change ${doing.change} would push to ${target.pushes.map(({ address }) => address).join(", ")} now, or with another sign-in, not as when its commit was submitted: put that back, or make a new commit, an empty one will do`,
 						);
 					const { caller, ...what } = doing;
 					// Those left of runs that were cut off give no result any more.

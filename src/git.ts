@@ -1,8 +1,10 @@
 // Git for a swarm's worktrees, ported from pi-swarm: every command runs in the calling agent's environment, and nothing
 // here touches the person's own checkout or branches.
+import { scryptSync } from "node:crypto";
 import { resolve } from "node:path/posix";
 import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
+import type { Push } from "../contract.ts";
 import { blanked } from "./secrets.ts";
 import type { Shell } from "./shell.ts";
 
@@ -51,9 +53,32 @@ const checking = new Set<string>();
 /** Agents' folders and branches of swarm `swarm` carry the end of its id: the start of two made together is the same. */
 export const shortId = (swarm: string) => swarm.slice(-8);
 
-/** An address as people read it: without its password, and for http without the user, which may be a token. */
-const readable = (address: string) =>
-	address.replace(/^(https?:\/\/)[^/]*@/i, "$1").replace(/^([a-z][a-z\d+.-]*:\/\/[^/:@]*):[^/]*@/i, "$1@");
+/**
+ * An address as people read it: without its password, and for http without the user, which may be a token. Refuses one
+ * that people, git and curl could read as different places.
+ */
+function readable(address: string): string {
+	const url = /^([a-z][a-z\d+.-]*):\/\/([^/]*)(.*)$/is.exec(address);
+	const [, scheme = "", authority = "", path = ""] = url ?? [];
+	const http = /^https?$/i.test(scheme);
+	const [user, host, more] = authority.split("@");
+	if (
+		/[\p{C}\p{Zl}\p{Zp}]/u.test(address) ||
+		(url === null && /^[\w+.-]+::.*@/.test(address)) ||
+		(url !== null && scheme.toLowerCase() !== "file" && /[^\x21-\x7e]|\\/.test(address)) ||
+		/[?#]/.test(authority) ||
+		(http && /[?#]/.test(path)) ||
+		more !== undefined
+	)
+		throw new Error(
+			"The address origin pushes to can't be shown so that a person sees where it goes: it has a ?, # or @ too many, or characters that mislead. Set a plain one with git remote set-url",
+		);
+	if (host === undefined) return address;
+	return `${scheme}://${http ? "" : `${user!.split(":")[0]}@`}${host}${path}`;
+}
+
+/** Tells `address` from any other, with its sign-in, which can't be read from it. Slow, against guessing a password. */
+const idOf = (address: string, sha: string) => scryptSync(address, sha, 16).toString("hex");
 
 /** A git repository as an agent in `cwd` sees it. */
 export class Repo {
@@ -127,11 +152,12 @@ export class Repo {
 	/** Where a push to origin from `dir` goes, as git resolves it. */
 	private async addresses(dir: string): Promise<string[]> {
 		const all = await this.git(dir, "remote", "get-url", "--push", "--all", "origin");
-		return all.split("\n").map((one) => (one.includes(":") ? one : resolve(this.main, one)));
+		return all.split("\n").map((one) => (/^[^/]*:/.test(one) ? one : resolve(this.main, one)));
 	}
 
-	async pushes(dir = this.main): Promise<string[]> {
-		return (await this.addresses(dir)).map(readable);
+	/** Where a push of commit `sha` to origin from `dir` goes. */
+	async pushes(sha: string, dir = this.main): Promise<Push[]> {
+		return (await this.addresses(dir)).map((one) => ({ address: readable(one), id: idOf(one, sha) }));
 	}
 
 	/** Which of `others` commit `sha` is built on. One this repository doesn't have is none of them. */

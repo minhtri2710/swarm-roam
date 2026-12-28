@@ -306,11 +306,43 @@ it("counts a commit's lines against the remote's main branch, and says in plain 
 
 it("reads where a push goes, without the password in an address", async () => {
 	git(dir, "remote", "add", "origin", "https://ann:hunter2@example.com/a.git");
-	assert.deepEqual(await repo.pushes(), ["https://example.com/a.git"]);
+	const shown = async () => (await repo.pushes(base)).map(({ address }) => address);
+	assert.deepEqual(await shown(), ["https://example.com/a.git"]);
 	git(dir, "remote", "set-url", "--push", "origin", "short:b.git");
 	git(dir, "config", "url.ssh://git@example.com/team/.insteadOf", "short:");
 	git(dir, "remote", "set-url", "--push", "--add", "origin", "../c.git");
-	assert.deepEqual(await repo.pushes(), ["ssh://git@example.com/team/b.git", join(dir, "../c.git")]);
+	assert.deepEqual(await shown(), ["ssh://git@example.com/team/b.git", join(dir, "../c.git")]);
+});
+
+it("tells two addresses apart that differ only in the sign-in, and never shows that", async () => {
+	git(dir, "remote", "add", "origin", "https://ann:hunter2@example.com/a.git");
+	const [first] = await repo.pushes(base);
+	git(dir, "remote", "set-url", "origin", "https://bob:hunter2@example.com/a.git");
+	const [second] = await repo.pushes(base);
+	assert.deepEqual([first!.address, second!.address], ["https://example.com/a.git", "https://example.com/a.git"]);
+	assert.notEqual(first!.id, second!.id);
+	assert.doesNotMatch(JSON.stringify([first, second]), /ann|bob|hunter/);
+});
+
+it("refuses an address that can't be shown as what it is", async () => {
+	git(dir, "remote", "add", "origin", "x");
+	for (const address of [
+		"http://evil.example?@example.com/a.git",
+		"http://evil.example#@example.com/a.git",
+		"https://ann@evil.example:x@example.com/a.git",
+		"ssh://evil.example?@example.com/a.git",
+		"https://example.com/a.git?token=hunter2",
+		"https://ex\u00e4mple.com/a.git",
+		"https://example.com\\@evil.example/a.git",
+		"foo::https://ann:hunter2@example.com/a",
+		"/tmp/a\u202eb",
+	]) {
+		git(dir, "config", "remote.origin.url", address);
+		await assert.rejects(repo.pushes(base), (error: Error) => {
+			assert.match(error.message, /can't be shown/);
+			return !error.message.includes("hunter2");
+		});
+	}
 });
 
 it("finds which commits another one is built on, whatever a replacement says", async () => {
@@ -353,7 +385,7 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 			sha,
 			commands,
 			async (command, at) => {
-				seen.push(...(await repo.pushes(at)));
+				seen.push(...(await repo.pushes(sha, at)).map(({ address }) => address));
 				// What changes in the agent's repository now is too late.
 				git(dir, "config", `url.${other}.pushInsteadOf`, remote);
 				return shell(command, at);

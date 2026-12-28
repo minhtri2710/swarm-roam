@@ -357,7 +357,10 @@ it("pushes nowhere but where the approval said, also when that changes at the la
 ${change({ change: n, commit: "HEAD" })}`,
 		);
 		const { sha, pushes } = made.commits.at(-1)!;
-		assert.deepEqual(pushes, [remote]);
+		assert.deepEqual(
+			pushes.map(({ address }) => address),
+			[remote],
+		);
 		await decide(n, "Push", sha);
 		if (name === "Plain") url(other);
 		assert.match(await refused(stage(n, "Push", sha)), new RegExp(`would push to ${other} now`));

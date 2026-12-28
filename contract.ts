@@ -172,7 +172,10 @@ export const Workflow = obj({
 });
 export type Workflow = Static<typeof Workflow>;
 
-const Pushes = arr(str(), { max: 20 });
+/** `address` as people read it, without a sign-in; `id`: the same only for the very same address, its sign-in too. */
+export const Push = obj({ address: str(), id: str() });
+export type Push = Static<typeof Push>;
+const Pushes = arr(Push, { max: 20 });
 /** `lines`: how many it changes against the remote's main branch; `pushes`: where a push to origin went then. */
 export const Commit = obj({
 	...{ sha: str(), by: str(), conversation: ConversationKey, at: int(), lines: int() },
