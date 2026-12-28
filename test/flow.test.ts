@@ -910,3 +910,15 @@ it("asks before a stage that may have run runs again under another folder, sign-
 	assert.equal(await open("Four", "a1", { folder: "/clone", repo: "/clone" }), true);
 	assert.equal(await open("Four", "a1", { folder: "/clone", repo: "/clone", address: other }), false);
 });
+
+it("says that git settings put back still need a new approval", async () => {
+	const swarm = await pushing("Put back");
+	const seen = await lastSeen(swarm);
+	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), ...seen, decision: "approved" }, ctx));
+	const doing = { ...PUSH(), caller: caller("ann") };
+	const begin = (settings: typeof ORIGIN.settings) =>
+		agents(swarm, (work, ctx) => work.begin({ run: "r1", doing, target: { ...TARGET, settings } }, ctx));
+	const other = { ...ORIGIN.settings, id: "t", keys: [{ key: "http.proxy", id: "q" }] };
+	await assert.rejects(begin(other), /approves it anew, also once they are put back/);
+	await assert.rejects(begin(ORIGIN.settings), /approval/);
+});

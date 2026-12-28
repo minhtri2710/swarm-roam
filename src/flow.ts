@@ -284,7 +284,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		if (changed === undefined) return;
 		throw invalid(
 			"args",
-			`Nothing ran: the git settings changed since the approval (${changed.join(", ") || "their order"}). On the board a person approves it anew, or puts them back: end your turn`,
+			`Nothing ran: the git settings changed since the approval (${changed.join(", ") || "their order"}). On the board a person approves it anew, also once they are put back: end your turn`,
 		);
 	};
 	const drop = (next: Flow, n: number) => {
