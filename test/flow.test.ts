@@ -91,10 +91,12 @@ const ORIGIN = { pushes: ["https://example.com/repo"] };
 const flowOf = (swarm: SwarmId) => agents(swarm, async (work) => work.flow.value);
 const propose = (swarm: SwarmId, name = "Release", stages = STAGES) =>
 	agents(swarm, (work, ctx) => work.propose({ name, stages, why: "So", by: "coordinator" }, ctx));
-const submit = (swarm: SwarmId, sha: string, change = 1) =>
+const submit = (swarm: SwarmId, sha: string, change = 1, by = "ann", contains: string[] = []) =>
 	agents(swarm, (work, ctx) =>
-		work.submit({ change, sha, lines: 3, ...ORIGIN, by: "ann", conversation: caller("ann").conversation }, ctx),
+		work.submit({ change, sha, contains, lines: 3, ...ORIGIN, by, conversation: caller(by).conversation }, ctx),
 	);
+const another = (swarm: SwarmId, title = "Again") =>
+	agents(swarm, (work, ctx) => work.openChange({ title, folder: "/repo", workflow: "Release", after: [] }, ctx));
 const answers = (swarm: SwarmId, stage: string, by: string, item: string, commit: string) =>
 	agents(swarm, (work, ctx) =>
 		work.answer(
@@ -269,6 +271,38 @@ it("goes on after two failed commits only by a person's word, then for two more"
 		await fail(commit);
 	}
 	assert.equal(await needs(), "decision");
+});
+
+it("lets no agent get round a person's decision after two failed commits", async () => {
+	const swarm = await working("Round");
+	assert.equal(await another(swarm), 2);
+	await submit(swarm, "a2", 2);
+	for (const commit of ["a1", "a2"]) {
+		await submit(swarm, commit);
+		await agents(swarm, (work, ctx) =>
+			work.answer(
+				{
+					doing: { change: 1, stage: "Self-check", commit, caller: caller("ann") },
+					answers: [{ item: "narrow", answer: "fail", note: "cut" }],
+				},
+				ctx,
+			),
+		);
+	}
+	const drop = () => agents(swarm, (work, ctx) => work.giveUp({ change: 1 }, ctx));
+	await assert.rejects(drop(), /a person decides on the board/);
+	// Beside it, no change goes on with a commit that failed there, or takes one built on it.
+	const doing = { change: 2, stage: "Self-check", commit: "a2", caller: caller("ann") };
+	await assert.rejects(
+		agents(swarm, (work, ctx) => work.answer({ doing, answers: [{ item: "narrow", answer: "pass" }] }, ctx)),
+		/failed in change 1, which waits for a person/,
+	);
+	await assert.rejects(submit(swarm, "a1", 2), /failed in change 1, which waits for a person/);
+	await assert.rejects(submit(swarm, "a3", 2, "ann", ["a1"]), /failed in change 1, which waits for a person/);
+	await submit(swarm, "a4", 2);
+	await as(boss, swarm, (decide, ctx) => decide.dropChange({ change: 1 }, ctx));
+	assert.equal((await flowOf(swarm)).changes.find(({ n }) => n === 1)!.status, "dropped");
+	await submit(swarm, "a5", 2, "ann", ["a1", "a2"]);
 });
 
 it("takes a decision only on the evidence the person saw", async () => {

@@ -17,6 +17,7 @@ import { callerKey, Gives, OneThing, Things } from "@earendil-works/pi-roam/v1/s
 import {
 	type Change,
 	type ChangeView,
+	type Commit,
 	type Doing,
 	type Evidence,
 	Flow,
@@ -195,10 +196,29 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		const now = changeOf(next.changes, one.change);
 		if (standingOf(next, now) === undefined) put(next, { ...now, status: "done" });
 	};
+	/** Refuses change `n` what failed in another that waits for a person: it would go round their decision. */
+	const notFailed = (next: Flow, n: number, shas: readonly string[]) => {
+		for (const other of next.changes) {
+			if (other.n === n || other.status !== "open" || standingOf(next, other)?.needs !== "decision") continue;
+			const stages = stagesOf(store.workflows.value, other);
+			const failed = evidenceOf(next, other.n).find(
+				({ kind, pass, stage, commit }) =>
+					kind === "result" &&
+					!pass &&
+					shas.includes(commit) &&
+					stages.find(({ name }) => name === stage)?.onFail === "fix",
+			);
+			if (failed !== undefined)
+				throw new Error(
+					`This is, or is built on, commit ${failed.commit.slice(0, 7)}, which failed in change ${other.n}, which waits for a person to decide`,
+				);
+		}
+	};
 	/** The stage, once it is its turn and the caller's. */
 	const allowed = (next: Flow, { change: n, stage, commit, caller }: Doing) => {
 		running();
 		const one = changeOf(next.changes, n);
+		notFailed(next, n, [commit]);
 		const verifier = swarm().members.some(({ name, verifier }) => name === caller.name && verifier);
 		return mayDo(one, standingOf(next, one), stage, commit, { ...caller, verifier });
 	};
@@ -309,18 +329,26 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				return null;
 			},
 			submit: async (
-				{ change: n, ...commit }: { change: number } & Omit<Change["commits"][number], "at">,
+				{ change: n, contains, ...commit }: { change: number; contains: string[] } & Omit<Commit, "at">,
 				ctx: Call,
 			) => {
 				await change((next) => {
 					unfinished();
 					const one = changeOf(next.changes, n);
+					notFailed(next, n, [commit.sha, ...contains]);
 					put(next, submitted(one, { ...commit, at: Date.now() }, standingOf(next, one)));
 				}, ctx);
 				return null;
 			},
 			giveUp: async ({ change: n }: { change: number }, ctx: Call) => {
-				await telling((next) => drop(next, n), ctx);
+				await telling((next) => {
+					if (standingOf(next, changeOf(next.changes, n))?.needs === "decision")
+						throw invalid(
+							"args",
+							`Two commits of change ${n} failed: a person decides on the board whether it goes on`,
+						);
+					return drop(next, n);
+				}, ctx);
 				return null;
 			},
 			answer: ({ doing, answers }: { doing: Doing; answers: NonNullable<Evidence["answers"]> }, ctx: Call) =>

@@ -290,3 +290,19 @@ it("reads where a push goes, without the password in an address", async () => {
 	git(dir, "remote", "set-url", "--push", "--add", "origin", "../c.git");
 	assert.deepEqual(await repo.pushes(), ["ssh://git@example.com/team/b.git", join(dir, "../c.git")]);
 });
+
+it("finds which commits another one is built on, whatever a replacement says", async () => {
+	git(dir, "checkout", "-q", "--detach");
+	const made = (message: string) => {
+		git(dir, "commit", "-q", "--allow-empty", "-m", message);
+		return git(dir, "rev-parse", "HEAD");
+	};
+	const failed = made("failed");
+	const on = made("on it");
+	git(dir, "checkout", "-q", "--detach", `${failed}^`);
+	const beside = made("beside");
+	git(dir, "replace", on, beside);
+	assert.deepEqual(await repo.contained(on, [failed, beside, "0".repeat(40)]), [failed]);
+	assert.deepEqual(await repo.contained(beside, [failed]), []);
+	git(dir, "replace", "-d", on);
+});

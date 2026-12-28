@@ -130,6 +130,16 @@ export class Repo {
 		return (await this.addresses(dir)).map(readable);
 	}
 
+	/** Which of `others` commit `sha` is built on. One this repository doesn't have is none of them. */
+	async contained(sha: string, others: readonly string[]): Promise<string[]> {
+		const found: string[] = [];
+		for (const other of others) {
+			const args = ["--no-replace-objects", "merge-base", "--is-ancestor", other, sha];
+			if ((await this.ran(this.main, args)).code === 0) found.push(other);
+		}
+		return found;
+	}
+
 	/** How many lines `sha` adds and removes since it left the remote's main branch, as last fetched. */
 	async lines(sha: string): Promise<number> {
 		for (const name of ["origin/HEAD", "origin/main", "origin/master"]) {

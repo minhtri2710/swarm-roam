@@ -170,7 +170,7 @@ type Work = NonNullable<ReturnType<typeof workOf>>;
 const workOf = (ref: Awaited<ReturnType<typeof newOf>>) => withTicks(ref, "work");
 const PUSHES = { pushes: ["https://example.com/r"] };
 const TARGET = { folder: "/r", ...PUSHES, commands: ["git push"] };
-const LINES = { sha: "a".repeat(40), lines: 1, ...PUSHES, by: "coordinator", conversation: "1" as never };
+const LINES = { sha: "a".repeat(40), lines: 1, contains: [], ...PUSHES, by: "coordinator", conversation: "1" as never };
 
 it("opens a swarm in the version before, in this one, and in both again", { skip: !known }, async () => {
 	const first = await go();

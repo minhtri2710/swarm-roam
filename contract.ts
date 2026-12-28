@@ -363,6 +363,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 					obj({
 						...{ change: int(), sha: str(), lines: int(), by: By, conversation: ConversationKey },
 						pushes: Pushes,
+						/** Which commits of the swarm's other open changes it is built on. */
+						contains: arr(str()),
 					}),
 				),
 				/** As `dropChange`, for agents. */

@@ -118,11 +118,20 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 		return `${main}/${prefix}`.replace(/\/$/, "");
 	};
 	/** `name` as the caller means it, whose own worktree may have another HEAD than the change's folder. */
-	const commitOf = async (api: ToolExecutionApi, context: Context, folder: string, name: string) => {
+	const commitOf = async (
+		api: ToolExecutionApi,
+		context: Context,
+		folder: string,
+		name: string,
+		others: readonly string[],
+	) => {
 		const repo = await Repo.at(envOf(api), context, folder);
 		const own = await Repo.at(envOf(api), context).catch(() => undefined);
 		const sha = await (own?.main === repo.main ? own : repo).commit(name);
-		return { sha, lines: await repo.lines(sha), pushes: await repo.pushes() };
+		return {
+			...{ sha, lines: await repo.lines(sha), pushes: await repo.pushes() },
+			contains: await repo.contained(sha, others),
+		};
 	};
 
 	return [
@@ -196,8 +205,10 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 						await work(swarm, context, (to, ctx) => to.updateChange({ change: number, ...at, ...waits }, ctx));
 					}
 					if (commit !== undefined) {
-						const { folder: where } = changeIn(await flowNow(swarm, context), number);
-						const found = await commitOf(api, context, where, commit);
+						const now = await flowNow(swarm, context);
+						const others = now.changes.filter(({ n, status }) => n !== number && status === "open");
+						const known = others.flatMap(({ commits }) => commits.map(({ sha }) => sha));
+						const found = await commitOf(api, context, changeIn(now, number).folder, commit, known);
 						await work(swarm, context, (to, ctx) =>
 							to.submit({ change: number, ...found, by, conversation }, ctx),
 						);
