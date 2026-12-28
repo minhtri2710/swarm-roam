@@ -1139,3 +1139,53 @@ it("takes the news that a push arrived for that push only, not for what else its
 		assert.deepEqual(await third.now(), held ? ["approval", true] : ["stage", false], name);
 	}
 });
+
+it("asks about several lost runs at once, and takes only a decision that names them all", async () => {
+	const swarm = await working("Several");
+	await oneStage(swarm, "SeveralScript", "Release", "./release.sh");
+	await oneStage(swarm, "SeveralDocs", "Docs", "./docs.sh");
+	await oneStage(swarm, "SeveralPush", "Ship", "git push");
+	const script = await opened(swarm, 2, "SeveralScript", "e1");
+	const docs = await opened(swarm, 3, "SeveralDocs", "e1");
+	await script.begin("r2");
+	await docs.begin("r3");
+	const push = await opened(swarm, 4, "SeveralPush", "e1");
+	assert.deepEqual(
+		(await viewed(swarm, 4)).lost!.map(({ run, change }) => [run, change]),
+		[
+			["r2", 2],
+			["r3", 3],
+		],
+	);
+	await assert.rejects(push.begin("r4"), /stage Release of change 2.*stage Docs of change 3/);
+	for (const lost of [[], ["r2"], ["r3"], ["r3", "r2"], ["r2", "r3", "r4"]]) {
+		const asked = { change: 4, stage: "Ship", commit: "e1", seen: 0, ...TARGET, lost, decision: "approved" as const };
+		await as(boss, swarm, (decide, ctx) => assert.rejects(decide.decideStage(asked, ctx), /than were looked at/));
+	}
+	await push.decide("approved");
+	assert.deepEqual(await push.now(), ["stage", false]);
+	assert.deepEqual([await script.now(), await docs.now()], Array(2).fill(["approval", true]));
+});
+
+it("takes back with a stop what was decided on a lost run, unless the stage passed since", async () => {
+	for (const passes of [false, true]) {
+		const name = passes ? "StopPassed" : "StopWaits";
+		const swarm = await working(name);
+		await oneStage(swarm, `${name}Script`, "Release", "./release.sh");
+		await oneStage(swarm, `${name}Push`, "Ship", "git push");
+		const script = await opened(swarm, 2, `${name}Script`, "e1");
+		await script.begin("r2");
+		const push = await opened(swarm, 3, `${name}Push`, "e1");
+		await push.decide("approved");
+		if (passes) {
+			await push.begin("r3");
+			const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+			await agents(swarm, (work, ctx) => work.ran({ run: "r3", result }, ctx));
+		}
+		const later = await opened(swarm, 4, `${name}Push`, "e1");
+		assert.deepEqual(await later.now(), ["stage", false], name);
+		await as(boss, swarm, (decide, ctx) => decide.stop({ conversations: [] }, ctx).catch(() => {}));
+		assert.deepEqual(await later.now(), passes ? ["stage", false] : ["approval", true], name);
+		if (!passes) assert.deepEqual(await push.now(), ["approval", true]);
+	}
+});
