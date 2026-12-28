@@ -45,6 +45,7 @@ import {
 	ordered,
 	passes,
 	sameTarget,
+	sameWork,
 	standing,
 	submitted,
 	targetOf,
@@ -259,6 +260,17 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		const stage = allowed(next, doing, run);
 		const { commands, name } = stage;
 		if (commands === undefined) throw new Error(`Stage ${name} has no commands: answer its items`);
+		const one = changeOf(next.changes, doing.change);
+		const beside = next.begun.find(
+			(begun) =>
+				begun.change !== one.n &&
+				begun.stage === name &&
+				begun.commit === doing.commit &&
+				!lostOf(next, thing, rows.value).includes(begun) &&
+				sameWork(next.changes, one, begun),
+		);
+		if (beside !== undefined)
+			throw new Error(`Stage ${name} runs for the same commit in change ${beside.change} now: wait for that`);
 		return stage;
 	};
 
@@ -375,7 +387,10 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			},
 			giveUp: async ({ change: n }: { change: number }, ctx: Call) => {
 				await telling((next) => {
-					if (standingOf(next, changeOf(next.changes, n))?.needs === "decision")
+					const now = standingOf(next, changeOf(next.changes, n));
+					if (now?.cut !== undefined)
+						throw invalid("args", `Stage ${now.stage.name} of change ${n} may have run: only a person drops it`);
+					if (now?.needs === "decision")
 						throw invalid(
 							"args",
 							`Two commits failed: a person decides on the board whether change ${n} goes on`,
@@ -403,9 +418,13 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 							`Change ${doing.change} would push to ${target.pushes.join(", ")} now, not where it did when its commit was submitted: put that back, or make a new commit, an empty one will do`,
 						);
 					const { caller, ...what } = doing;
-					// One left of a run that was cut off gives no result any more.
+					// Those left of runs that were cut off give no result any more.
+					const one = changeOf(next.changes, doing.change);
+					const same = (begun: Flow["begun"][number]) =>
+						begun.change === one.n ||
+						(begun.stage === doing.stage && begun.commit === doing.commit && sameWork(next.changes, one, begun));
 					next.begun = [
-						...next.begun.filter((one) => one.change !== doing.change),
+						...next.begun.filter((begun) => !same(begun)),
 						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0 },
 					];
 				}, ctx);

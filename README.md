@@ -70,7 +70,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - What a command leaves running in the background ends with it. Only a process that made a session of its own (`setsid`)
   can live on.
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
-  may have run, and only your approval lets it run again: Swarm never repeats a push by itself.
+  may have run, and only your approval lets it run again: Swarm never repeats a push by itself. That holds for the same
+  commit in another change too, and only a person drops such a change.
 - What is kept of a command and its output, in stages and in checks, has secrets of well-known shapes blanked (tokens,
   keys, passwords in addresses). Others get through, and everyone who may read the swarm sees them. The agent's own
   conversation shows the output as its `bash` tool gives it.

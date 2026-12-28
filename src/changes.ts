@@ -28,6 +28,8 @@ export type Standing = {
 	readonly stage: Stage;
 	readonly needs: Need;
 	readonly mayHaveRun: boolean;
+	/** The run of it that began and is gone without a result, also once a person approved it again. */
+	readonly cut?: Flow["begun"][number] | undefined;
 };
 
 const isOpen = ({ status }: Change) => status === "open";
@@ -128,6 +130,16 @@ export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage):
 export const sameTarget = (a: Target, b: Target) =>
 	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
 
+/** Whether `begun`, of whatever change, is of the repository and push addresses the newest commit of `change` has. */
+export function sameWork(changes: readonly Change[], change: Change, begun: Flow["begun"][number]): boolean {
+	const other = changes.find(({ n }) => n === begun.change)!;
+	const pushes = (one: Commit | undefined) => JSON.stringify(one?.pushes);
+	return (
+		other.folder === change.folder &&
+		pushes(other.commits.find(({ sha }) => sha === begun.commit)) === pushes(change.commits.at(-1))
+	);
+}
+
 type StagesOf = (change: Change) => readonly Stage[];
 const mustFix = (stages: readonly Stage[], name: string) =>
 	stages.find((stage) => stage.name === name)?.onFail === "fix";
@@ -197,7 +209,7 @@ export function standing(
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
-	const cut = lost.find((one) => one.change === change.n && one.commit === commit && one.stage === stage.name);
+	const cut = lost.find((one) => one.commit === commit && one.stage === stage.name && sameWork(changes, change, one));
 	const since = Math.max(stopped, cut?.n ?? 0);
 	const fixes = (one: Evidence) => one.kind === "result" && !one.pass && mustFix(stages, one.stage);
 	const needs = (): Need => {
@@ -214,7 +226,7 @@ export function standing(
 		return "stage";
 	};
 	const waits = needs();
-	return { at, stage, needs: waits, mayHaveRun: cut !== undefined && waits === "approval" };
+	return { at, stage, needs: waits, mayHaveRun: cut !== undefined && waits === "approval", cut };
 }
 
 /** `change` with `commit` as its newest. */

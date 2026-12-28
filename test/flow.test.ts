@@ -556,6 +556,46 @@ it("lets only a person run a stage again whose commands began and gave no result
 	assert.equal((await flowOf(swarm)).changes[0]!.status, "done");
 });
 
+it("asks a person before a stage that may have run runs again in another change", async () => {
+	const swarm = await working("Reopened");
+	const version = await propose(swarm, "NoAsk", [
+		{ name: "Push", by: "anyone", commands: ["git push"], waits: true, onFail: "retry" },
+	]);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name: "NoAsk", version, accept: true }, ctx));
+	const open = () =>
+		agents(swarm, (work, ctx) => work.openChange({ title: "T", folder: "/repo", workflow: "NoAsk", after: [] }, ctx));
+	const doing = (change: number, commit = "p1") => ({ change, stage: "Push", commit, caller: caller("ann") });
+	const ready = (change: number, commit?: string) =>
+		agents(swarm, (work, ctx) => work.ready(doing(change, commit), ctx));
+	const now = async (change: number) => {
+		const { needs, mayHaveRun = false } = (await flowOf(swarm)).changes.find(({ n }) => n === change)!;
+		return [needs, mayHaveRun];
+	};
+	await open();
+	await submit(swarm, "p1", 2);
+	await ready(2);
+	await agents(swarm, (work, ctx) => work.begin({ run: "gone", doing: doing(2), target: TARGET }, ctx));
+	await assert.rejects(giveUp(swarm, 2), /may have run.*only a person drops it/);
+	await as(boss, swarm, (decide, ctx) => decide.dropChange({ change: 2 }, ctx));
+	await open();
+	await submit(swarm, "p1", 3);
+	assert.deepEqual(await now(3), ["approval", true]);
+	await assert.rejects(ready(3), /may have run already.*a person/);
+	const { evidence, folder } = (await flowOf(swarm)).changes.find(({ n }) => n === 3)!;
+	const shown = { ...TARGET, folder, seen: evidence.at(-1)?.n ?? 0, decision: "approved" as const };
+	await as(boss, swarm, (decide, ctx) =>
+		decide.decideStage({ change: 3, stage: "Push", commit: "p1", ...shown }, ctx),
+	);
+	await ready(3);
+	await agents(swarm, (work, ctx) => work.begin({ run: "again", doing: doing(3), target: TARGET }, ctx));
+	const result = { pass: false, command: "git push", exitCode: 1, output: "" };
+	await agents(swarm, (work, ctx) => work.ran({ run: "again", result }, ctx));
+	// That one ended with a result, so nothing is open any more; another commit never was.
+	assert.deepEqual(await now(3), ["stage", false]);
+	await submit(swarm, "p2", 3);
+	assert.deepEqual(await now(3), ["stage", false]);
+});
+
 it("takes no judge but a verifier of the plan", async () => {
 	const swarm = await working("Judges");
 	await submit(swarm, "a1a1a1a");
