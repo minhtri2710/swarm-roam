@@ -1,5 +1,7 @@
 // Secrets known by their shape, blanked in what is kept of a command. Others get through.
 const ALONE = [
+	/(?<=\bextraheader(?: *= *| +)["'][\w-]+: *)(?![^\n"']*\$[\w{(])[^\s"'][^\n"']*/gi,
+	/(?<=\bextraheader(?: *= *| +)[\w-]+: *)(?![^\n]*\$[\w{(])\S[^\n]*/gi,
 	/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
 	/\b(?:gh[pousr]_|github_pat_|glpat-|npm_|sk-|xox[abeprs]-|AIza)[\w-]{10,}/g,
 	/\b(?:AKIA|ASIA)[A-Z\d]{16}\b/g,

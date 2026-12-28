@@ -40,6 +40,9 @@ it("blanks a secret after a flag, a name or in an address, and no plain words or
 		[`token%3D${X}`, "token%3D***"],
 		[`https://${X}@example.com/a`, "https://***@example.com/a"],
 		["password: hunter2x", "password: ***"],
+		["http.extraheader=X-Zz: hunter two", "http.extraheader=X-Zz: ***"],
+		["http.https://x.example/.extraheader X-Zz: hunter\nnext", "http.https://x.example/.extraheader X-Zz: ***\nnext"],
+		["git -c http.extraHeader='X-Zz: hunter' push", "git -c http.extraHeader='X-Zz: ***' push"],
 	])
 		assert.equal(blanked(text!), left);
 	for (const plain of [
@@ -50,6 +53,8 @@ it("blanks a secret after a flag, a name or in an address, and no plain words or
 		"docker run -u 1000:1000 x",
 		"docker login --password-stdin",
 		"--token $TOKEN",
+		'git -c http.extraheader="X-Zz: $VALUE" push',
+		"http.extraheader is not set: skipped",
 		"ssh://git@example.com/a",
 		"mkdir -p a1b2c3d4",
 	])
