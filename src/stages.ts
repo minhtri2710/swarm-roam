@@ -149,7 +149,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 		const own = await Repo.at(envOf(api), context).catch(() => undefined);
 		const sha = await (own?.main === repo.main ? own : repo).commit(name);
 		return {
-			...{ sha, lines: await repo.lines(sha), pushes: await repo.pushes(sha) },
+			...{ sha, repo: repo.main, lines: await repo.lines(sha), pushes: await repo.pushes(sha) },
 			settings: await repo.settingsOf(sha),
 			contains: await repo.contained(sha, others),
 		};

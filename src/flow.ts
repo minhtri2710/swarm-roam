@@ -301,13 +301,13 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			(begun) =>
 				acts(stagesIn(one), name) &&
 				begun.change !== one.n &&
-				begun.stage === name &&
-				begun.commit === doing.commit &&
 				!lostOf(next, thing, rows.value).includes(begun) &&
-				sameWork(next.changes, one, begun),
+				sameWork(next.changes, one, stage, begun),
 		);
 		if (beside !== undefined)
-			throw new Error(`Stage ${name} runs for the same commit in change ${beside.change} now: wait for that`);
+			throw new Error(
+				`Stage ${beside.stage} runs for the same commit in change ${beside.change} now: wait for that`,
+			);
 		return stage;
 	};
 
@@ -479,8 +479,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					// Those left of runs that were cut off give no result any more.
 					const one = changeOf(next.changes, doing.change);
 					const same = (begun: Flow["begun"][number]) =>
-						begun.change === one.n ||
-						(begun.stage === doing.stage && begun.commit === doing.commit && sameWork(next.changes, one, begun));
+						begun.change === one.n || sameWork(next.changes, one, stage, begun);
 					next.begun = [
 						...next.begun.filter((begun) => !same(begun)),
 						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0, target },

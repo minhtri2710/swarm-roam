@@ -184,9 +184,11 @@ const Pushes = arr(Push, { max: 20 });
  */
 export const GitSettings = obj({ id: str(), keys: arr(obj({ key: str(), id: str() })), odd: arr(str()) });
 export type GitSettings = Static<typeof GitSettings>;
-/** `lines`: how many it changes against the remote's main branch; `pushes`: where a push to origin went then; `settings`: as last found. */
+export const FOLDER = str({ min: 1, max: 4_000 });
+/** `lines`: how many it changes against the remote's main branch; `pushes`: where a push to origin went then; `settings`: as last found; `repo`: the main checkout, one for all its worktrees. */
 export const Commit = obj({
 	...{ sha: str(), by: str(), conversation: ConversationKey, at: int(), lines: int() },
+	repo: FOLDER,
 	pushes: Pushes,
 	settings: GitSettings,
 });
@@ -194,7 +196,7 @@ export type Commit = Static<typeof Commit>;
 
 /** `after`: the changes that must be done first; `version`: of the workflow it began with, and keeps. */
 export const TITLE = str({ min: 1, max: 200 });
-export const FOLDER = str({ min: 1, max: 4_000 });
+
 const CHANGE = {
 	n: int(),
 	title: TITLE,
@@ -391,6 +393,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				submit: method(
 					obj({
 						...{ change: int(), sha: str(), lines: int(), by: By, conversation: ConversationKey },
+						repo: FOLDER,
 						pushes: Pushes,
 						settings: GitSettings,
 						/** Which commits of the swarm's other open changes it is built on. */

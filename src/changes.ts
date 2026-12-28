@@ -10,6 +10,7 @@ import {
 	type Flow,
 	type GitSettings,
 	MAX_OPEN_CHANGES,
+	type Push,
 	type Stage,
 	type Target,
 	type Workflow,
@@ -160,14 +161,30 @@ export function acts(stages: readonly Stage[], name: string): boolean {
 	);
 }
 
-/** Whether `begun`, of whatever change, is of the repository and push addresses the newest commit of `change` has. */
-export function sameWork(changes: readonly Change[], change: Change, begun: Flow["begun"][number]): boolean {
-	const other = changes.find(({ n }) => n === begun.change)!;
-	const pushes = (one: Commit | undefined) => JSON.stringify(one?.pushes);
-	return (
-		other.folder === change.folder &&
-		pushes(other.commits.find(({ sha }) => sha === begun.commit)) === pushes(change.commits.at(-1))
-	);
+const isPush = ({ commands, branch }: Pick<Stage, "commands" | "branch">) =>
+	branch !== undefined || commands?.some((command) => /\bpush\b/.test(command)) === true;
+/** A push address without who signs in. */
+const place = ({ address }: Push) => address.replace(/^([a-z][a-z\d+.-]*:\/\/)?[^/@]*@/i, "$1");
+
+/**
+ * Whether `begun`, of whatever change, did what `stage` of `change` would do again with its newest commit: a push to the
+ * same address, or in the same repository or with that address the same commands or a stage of that name.
+ */
+export function sameWork(
+	changes: readonly Change[],
+	change: Change,
+	stage: Stage,
+	{ change: n, stage: name, commit, target }: Flow["begun"][number],
+): boolean {
+	const newest = change.commits.at(-1);
+	if (newest?.sha !== commit) return false;
+	if (n === change.n) return name === stage.name;
+	const places = target.pushes.map(place);
+	const sameAddress = newest.pushes.some((one) => places.includes(place(one)));
+	if (isPush(target) && isPush(stage)) return sameAddress;
+	const repo = changes.find((one) => one.n === n)!.commits.find(({ sha }) => sha === commit)?.repo;
+	const sameCommands = JSON.stringify(target.commands) === JSON.stringify(stage.commands);
+	return (sameAddress || repo === newest.repo) && (name === stage.name || sameCommands);
 }
 
 type StagesOf = (change: Change) => readonly Stage[];
@@ -239,7 +256,7 @@ export function standing(
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
-	const cut = lost.find((one) => one.commit === commit && one.stage === stage.name && sameWork(changes, change, one));
+	const cut = lost.find((one) => sameWork(changes, change, stage, one));
 	const since = Math.max(stopped, cut?.n ?? 0);
 	const fixes = (one: Evidence) => one.kind === "result" && !one.pass && mustFix(stages, one.stage);
 	const needs = (): Need => {

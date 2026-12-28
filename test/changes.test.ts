@@ -37,6 +37,7 @@ const caller = (name: string, verifier = false): Caller => ({
 const [ann, vera, main] = [caller("ann"), caller("vera", true), caller("coordinator")];
 const commit = (sha: string, by = ann, lines = 10): Commit => ({
 	...{ sha, by: by.name, conversation: by.conversation, at: 1, lines, pushes: [{ address: "r", id: "r" }] },
+	repo: "/repo",
 	settings: { id: "s", keys: [], odd: [] },
 });
 const change = (n: number, more: Partial<Change> = {}): Change => ({

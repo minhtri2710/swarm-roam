@@ -88,6 +88,7 @@ const caller = (name: string) => ({ name, conversation: String(CONVERSATIONS.ind
 const said = () => [...heard.values()].filter((text) => !text.startsWith("Approved:"));
 
 const ORIGIN = {
+	repo: "/repo",
 	pushes: [{ address: "https://example.com/repo", id: "r" }],
 	settings: { id: "s", keys: [{ key: "http.proxy", id: "p" }], odd: ["http.proxy"] },
 };
@@ -136,7 +137,8 @@ const lastSeen = async (swarm: SwarmId) => {
 		settings: commits.at(-1)?.settings ?? ORIGIN.settings,
 	};
 };
-const TARGET = { folder: "/repo", ...ORIGIN, commands: ["git push"] };
+const { repo: _, ...WHERE } = ORIGIN;
+const TARGET = { folder: "/repo", ...WHERE, commands: ["git push"] };
 const PUSH = (commit = "a1a1a1a") => ({ change: 1, stage: "Push", commit });
 
 it("lets only who may edit Swarm's settings accept a workflow, and tells the coordinator", async () => {
@@ -350,7 +352,7 @@ it("counts failed commits for the swarm: dropping a change after each leads to a
 	);
 	assert.equal(await needs(2), "decision");
 	const { evidence, folder } = (await flowOf(swarm)).changes.find(({ n }) => n === 2)!;
-	const shown = { seen: evidence.at(-1)!.n, folder, ...ORIGIN, commands: [] };
+	const shown = { seen: evidence.at(-1)!.n, folder, ...WHERE, commands: [] };
 	await as(boss, swarm, (decide, ctx) =>
 		decide.decideStage({ change: 2, stage: "Self-check", commit: "c2", ...shown, decision: "goOn" }, ctx),
 	);
@@ -855,4 +857,56 @@ it("takes an approval for the git settings it was given on only, and names what 
 	await look(other);
 	await assert.rejects(look(ORIGIN.settings), /git settings changed/);
 	assert.deepEqual(await now(), ["approval", "http.proxy,user.name", true]);
+});
+
+it("asks before a stage that may have run runs again under another folder, sign-in or name", async () => {
+	const swarm = await working("Same work");
+	const flows: [string, string, string][] = [
+		["One", "Push", "git push"],
+		["Two", "Send", "git push origin HEAD:main"],
+		["Three", "Deploy", "./deploy"],
+		["Four", "Release", "./deploy"],
+	];
+	for (const [name, stage, command] of flows) {
+		const version = await propose(swarm, name, [
+			{ name: stage, by: "anyone", commands: [command], waits: true, onFail: "retry" },
+		]);
+		await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name, version, accept: true }, ctx));
+	}
+	let n = 1;
+	type More = { folder?: string; repo?: string; address?: string; begins?: boolean };
+	const open = async (workflow: string, sha: string, more: More = {}) => {
+		const { folder = "/repo", repo = "/repo", address = "ssh://git@example.com/repo", begins = false } = more;
+		await agents(swarm, (work, ctx) => work.openChange({ title: "T", folder, workflow, after: [] }, ctx));
+		n += 1;
+		const change = n;
+		const asked = { change, sha, contains: [], lines: 1, by: "ann", conversation: caller("ann").conversation };
+		const pushes = [{ address, id: `${change}` }];
+		await agents(swarm, (work, ctx) => work.submit({ ...asked, ...ORIGIN, repo, pushes }, ctx));
+		const { mayHaveRun = false, stages } = (await flowOf(swarm)).changes.find((one) => one.n === change)!;
+		const doing = { change, stage: stages[0]!.name, commit: sha, caller: caller("ann") };
+		const target = { ...TARGET, folder, pushes, commands: stages[0]!.commands! };
+		if (begins) await agents(swarm, (work, ctx) => work.begin({ run: `r${change}`, doing, target }, ctx));
+		// At most five may be open.
+		await as(boss, swarm, (decide, ctx) => decide.dropChange({ change }, ctx));
+		return mayHaveRun;
+	};
+	await open("One", "a1", { begins: true });
+	const held = [
+		await open("One", "a1", { folder: "/repo/sub" }),
+		await open("One", "a1", { folder: "/clone", repo: "/clone", address: "ssh://ann@example.com/repo" }),
+		await open("Two", "a1"),
+	];
+	assert.deepEqual(held, [true, true, true]);
+	const other = "ssh://git@example.com/other";
+	const free = [
+		await open("Two", "a1", { address: other }),
+		await open("Two", "b1"),
+		await open("Three", "a1", { begins: true }),
+	];
+	assert.deepEqual(free, [false, false, false]);
+	// It may push without saying so, so the same address counts as the same repository does.
+	assert.equal(await open("Four", "a1", { folder: "/repo/sub", address: other }), true);
+	assert.equal(await open("Four", "a1", { folder: "/clone", repo: "/clone" }), true);
+	assert.equal(await open("Four", "a1", { folder: "/clone", repo: "/clone", address: other }), false);
 });

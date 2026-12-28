@@ -173,7 +173,15 @@ const PUSHES = {
 	settings: { id: "s", keys: [], odd: [] },
 };
 const TARGET = { folder: "/r", ...PUSHES, commands: ["git push"] };
-const LINES = { sha: "a".repeat(40), lines: 1, contains: [], ...PUSHES, by: "coordinator", conversation: "1" as never };
+const LINES = {
+	sha: "a".repeat(40),
+	lines: 1,
+	contains: [],
+	repo: "/r",
+	...PUSHES,
+	by: "coordinator",
+	conversation: "1" as never,
+};
 
 it("opens a swarm in the version before, in this one, and in both again", { skip: !known }, async () => {
 	const first = await go();
