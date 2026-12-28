@@ -570,7 +570,8 @@ it("points a line at whom it is for, however close the bees are", async () => {
 });
 
 it("has a low head: two lines of the goal, then the state and both buttons in one row", async () => {
-	const goal = "Run the page tests of six plugins on the new version, and say what fails and why";
+	const goal =
+		"Run the page tests of six plugins on the new version, say what fails and why, and mend each fault with a test that failed before";
 	const { page: at } = await opened([APPROVE], "participant", { ...PLAN, goal });
 	const box = (one: Element) => one.getBoundingClientRect();
 	const head = document.querySelector("[data-swarm-board] > div")!;
@@ -583,9 +584,9 @@ it("has a low head: two lines of the goal, then the state and both buttons in on
 		assert.equal(box(stop).top, box(edit).top, `${width}`);
 		assert.ok(box(edit).right <= box(board).right, `${width}`);
 		assert.ok(state.scrollWidth <= state.clientWidth, `${width}: the state is cut`);
-		assert.equal(box(state).bottom > box(stop).top, width > 320, `${width}`);
+		assert.equal(box(state).bottom > box(stop).top, width > 320, `${width}: one row`);
 		assert.ok(box(head).height <= (width === 320 ? 180 : 140), `${width}: ${box(head).height}`);
-		assert.equal(at.screen.queryByRole("button", { name: "Show all" }) !== null, width < 800, `${width}`);
+		assert.equal(at.screen.queryByRole("button", { name: "Show all" }) !== null, width < 800, `${width}: Show all`);
 	}
 });
 
