@@ -157,6 +157,12 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 				<Text>{t(swarm.finished !== undefined ? "finished" : waits ? "cardChanged" : "running")}</Text>
 			)}
 			<div className={styles.actions} ref={buttons}>
+				{/* Approve is first: a card that an answer below moves up never brings it to where another button was. */}
+				{same && decide !== undefined ? (
+					<Button disabled={pending || !canAnswer} onClick={press(approve)} pending={approving}>
+						{t("approve")}
+					</Button>
+				) : null}
 				{swarm === undefined ? null : (
 					<Button hierarchy="secondary" onClick={press(open)}>
 						{t("cardOpen")}
@@ -169,11 +175,6 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 						onClick={press(() => answer({ text: CARD_ANSWERS.notNow }))}
 					>
 						{t("cardNotNow")}
-					</Button>
-				) : null}
-				{same && decide !== undefined ? (
-					<Button disabled={pending || !canAnswer} onClick={press(approve)} pending={approving}>
-						{t("approve")}
 					</Button>
 				) : null}
 			</div>

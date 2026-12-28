@@ -83,11 +83,12 @@ async function planned(page: OpenedPage) {
 	}, context);
 }
 
-// The place in the old Open, from its left, that the other button slides under.
+// The place in the old Open, from its left, and what slides under it: at 1960 none of the card's buttons does.
 for (const [width, name, from] of [
-	[1330, "Approve and start", 115],
-	[1960, "Approve and start", 16],
+	[1050, "Not now", 122],
 	[1120, "Not now", 122],
+	[1330, "Not now", 56],
+	[1960, undefined, 64],
 ] as const)
 	it(
 		`decides nothing by a double press on Open the board, ${width} wide`,
@@ -118,9 +119,10 @@ for (const [width, name, from] of [
 				await press(at, 2);
 				await wait(1500);
 				assert.equal(await card.end(), "open");
+				if (name === undefined) return;
 				await press(at, 1);
 				await browser.wait(`${find(name)} === undefined`);
-				assert.equal(await card.end(), name === "Not now" ? "Not now" : "Approved");
+				assert.equal(await card.end(), name);
 			} finally {
 				await page.close(context);
 			}
