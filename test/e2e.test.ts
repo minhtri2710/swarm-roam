@@ -36,7 +36,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView } from "@earendil-works/pi-roam/v1/web";
-import { type Plan, SwarmKind } from "../contract.ts";
+import { type Plan, SwarmKind, SwarmKindV4 } from "../contract.ts";
 
 type Row = { name: string; conversation: ConversationKey };
 type Call = Ctx<PiRoamPrincipal>;
@@ -118,7 +118,8 @@ async function told(text: string, ctx: Call): Promise<void> {
 async function swarmOf(ctx: Call) {
 	const things = await ctx.get(ThingsList, { workspace: session, kind: SwarmKind.name, from: "" });
 	const [row] = (await until(things.list, ({ rows }) => rows.length > 0, within("the swarm", ctx))).rows;
-	return ctx.get(SwarmKind.contract, { workspace: session, thing: idOf(SwarmKind, row!)! });
+	// The older version serves no newer contract than this.
+	return ctx.get(SwarmKindV4.contract, { workspace: session, thing: idOf(SwarmKind, row!)! });
 }
 
 it("starts the members once a person approves, and tells the coordinator of a stop", async () => {
