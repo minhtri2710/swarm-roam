@@ -31,9 +31,12 @@ export type Standing = {
 	readonly needs: Need;
 	readonly mayHaveRun: boolean;
 	/** The run of it that began and is gone without a result, also once a person approved it again. */
-	readonly cut?: Flow["begun"][number] | undefined;
+	readonly cut?: Begun | undefined;
+	/** Those runs that no person decided on yet, the last at the end. */
+	readonly lost: readonly Begun[];
 };
 
+type Begun = Flow["begun"][number];
 const isOpen = ({ status }: Change) => status === "open";
 const passed = ({ kind, pass }: Evidence) => pass && (kind === "result" || kind === "arrived");
 const short = (sha: string) => sha.slice(0, 7);
@@ -174,35 +177,59 @@ function roughly(push: Push): string {
 	return `${host.replace(/:\d+$/, "")}/${bare}`.toLowerCase();
 }
 
+const sameCommands = (a: Pick<Stage, "commands">, b: Pick<Stage, "commands">) =>
+	JSON.stringify(a.commands) === JSON.stringify(b.commands);
+/** Whether they do nothing but one plain push to origin. In doubt they do more. */
+const onlyPush = ({ commands = [] }: Pick<Stage, "commands">) =>
+	commands.length === 1 &&
+	/^git push(?: (?:-[qvuf]|--quiet|--verbose|--set-upstream|--force|--force-with-lease|--atomic))*(?: origin(?: \w[\w./:-]*)?)?$/.test(
+		commands[0]!.trim(),
+	);
+
 /**
  * Whether `begun`, of whatever change, may have done what `stage` of `change` would do again with its newest commit: a push
  * to the same address, or in the same repository or with that address the same commands, a stage of that name, or before a
- * push any commands that don't say what they push. `surely`: only what is no guess, so that a person's word on this one
- * settles that one too.
+ * push any commands that don't say what they push.
  */
 export function sameWork(
 	changes: readonly Change[],
 	change: Change,
 	stage: Stage,
-	{ change: n, stage: name, commit, target }: Flow["begun"][number],
-	surely = false,
+	{ change: n, stage: name, commit, target }: Begun,
 ): boolean {
 	const newest = change.commits.at(-1);
 	if (newest?.sha !== commit) return false;
 	if (n === change.n) return name === stage.name;
-	if (surely && target.branch !== stage.branch) return false;
-	const form = surely ? place : roughly;
-	const places = target.pushes.map(form);
-	const sameAddress = newest.pushes.some((one) => places.includes(form(one)));
+	const places = target.pushes.map(roughly);
+	const sameAddress = newest.pushes.some((one) => places.includes(roughly(one)));
 	if (isPush(target) && isPush(stage)) return sameAddress;
 	const repo = changes.find((one) => one.n === n)!.commits.find(({ sha }) => sha === commit)?.repo;
-	const sameCommands = JSON.stringify(target.commands) === JSON.stringify(stage.commands);
-	const mayHavePushed = !surely && isPush(stage);
-	return (sameAddress || repo === newest.repo) && (name === stage.name || sameCommands || mayHavePushed);
+	return (
+		(sameAddress || repo === newest.repo) && (name === stage.name || sameCommands(target, stage) || isPush(stage))
+	);
+}
+
+/**
+ * Whether a person's word in another change settles `begun` for `stage`. It named that run, and holds for a plain push and
+ * for the commands it was given on: a word on a push says nothing of what else a stage does. That a push arrived says
+ * nothing of what else that run did. A stop takes back what has not passed since.
+ */
+function settled(begun: Begun, stage: Stage, evidence: readonly Evidence[], stopped: number): boolean {
+	return evidence.some((one) => {
+		const { n, change, commit, stage: name, kind, target, lost } = one;
+		if (target === undefined || !lost?.includes(begun.run)) return false;
+		const passes = (later: Evidence) =>
+			later.n >= n && later.change === change && later.commit === commit && later.stage === name && passed(later);
+		if (n <= stopped && !evidence.some(passes)) return false;
+		if (!onlyPush(stage) && !sameCommands(target, stage)) return false;
+		if (kind !== "arrived") return kind === "approved";
+		const where = ({ pushes, branch }: Target) => JSON.stringify([pushes.map(place), branch]);
+		return onlyPush(target) && sameCommands(target, begun.target) && where(target) === where(begun.target);
+	});
 }
 
 /** `begun` without a look made for another change or stage: that one's branch says nothing about this one's. */
-function ownLook(begun: Flow["begun"][number], { n }: Change, { name }: Stage): Flow["begun"][number] {
+function ownLook(begun: Begun, { n }: Change, { name }: Stage): Begun {
 	const { arrived, ...rest } = begun;
 	return arrived?.change === n && arrived.stage === name ? begun : rest;
 }
@@ -266,20 +293,27 @@ export function standing(
 	stages: readonly Stage[],
 	evidence: readonly Evidence[],
 	stopped = 0,
-	lost: Flow["begun"] = [],
+	begun: Flow["begun"] = [],
 	inARow = 0,
+	/** Of every change. */
+	all: readonly Evidence[] = evidence,
 ): Standing | undefined {
 	const commit = change.commits.at(-1)?.sha;
-	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit", mayHaveRun: false };
+	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit", mayHaveRun: false, lost: [] };
 	const of = (name: string) => evidence.filter((one) => one.commit === commit && one.stage === name);
 	const at = stages.findIndex(({ name }) => !of(name).some(passed));
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
-	// The last: an approval given before it is no answer to it.
-	const found = lost.findLast((one) => sameWork(changes, change, stage, one));
-	const cut = found && ownLook(found, change, stage);
-	const since = Math.max(stopped, cut?.n ?? 0);
+	const approves = ({ n, kind, target }: Evidence) =>
+		n > stopped && kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
+	// The stage's own run is settled only here: an approval from before it is used up.
+	const cuts = begun
+		.filter((one) => sameWork(changes, change, stage, one))
+		.filter((one) => one.change === change.n || !settled(one, stage, all, stopped))
+		.map((one) => ownLook(one, change, stage));
+	const lost = cuts.filter(({ run }) => !here.some((one) => approves(one) && one.lost?.includes(run)));
+	const cut = lost.at(-1) ?? cuts.at(-1);
 	const fixes = (one: Evidence) => one.kind === "result" && !one.pass && mustFix(stages, one.stage);
 	const needs = (): Need => {
 		if (here.some(({ kind }) => kind === "sentBack")) return "fix";
@@ -289,13 +323,11 @@ export function standing(
 			return failed.size < 2 && inARow < 2 ? "fix" : "decision";
 		}
 		if (stage.waits && blockers(changes, change).length > 0) return "changes";
-		const approves = ({ n, kind, target }: Evidence) =>
-			n > since && kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
-		if ((stage.approval || cut !== undefined) && !here.some(approves)) return "approval";
+		if (lost.length > 0 || (stage.approval && !here.some(approves))) return "approval";
 		return "stage";
 	};
 	const waits = needs();
-	return { at, stage, needs: waits, mayHaveRun: cut !== undefined && waits === "approval", cut };
+	return { at, stage, needs: waits, mayHaveRun: lost.length > 0 && waits === "approval", cut, lost };
 }
 
 /** `change` with `commit` as its newest. */
@@ -325,6 +357,9 @@ function sameCommit({ n, commits }: Change, commit: string): void {
 		throw new Error(`Change ${n} is at ${short(newest)} now, not at ${short(commit)}`);
 }
 
+const lostText = ({ change, stage, target, at }: Begun) =>
+	`stage ${stage} of change ${change} (${target.commands.join("; ")}) began ${new Date(at).toISOString()} on this commit and gave no result`;
+
 /** Refuses `caller` to do stage `name` of `change` at `commit`, unless it is that stage's turn and theirs. `changes`: all of the swarm. */
 export function mayDo(
 	change: Change,
@@ -341,7 +376,7 @@ export function mayDo(
 	if (stage.name !== name) throw new Error(`Change ${n} is at stage ${stage.name}, not at ${name}`);
 	if (now.mayHaveRun)
 		throw new Error(
-			`Stage ${name} of change ${n} may have run already: a person decides on the board whether it runs again`,
+			`Stage ${name} of change ${n} may have run already: ${now.lost.map(lostText).join("; ")}. On the board a person decides whether it runs again. That decides on what is named here too`,
 		);
 	if (needs !== "stage") throw new Error(`Change ${n} ${NEEDS[needs]}`);
 	const own = (one: Commit) => one.conversation === caller.conversation || one.by === caller.name;
@@ -377,8 +412,12 @@ export function mayDecide(
 	name: string,
 	commit: string,
 	kind: Exclude<Evidence["kind"], "result">,
+	named: readonly string[] = [],
 ): void {
 	sameCommit(change, commit);
+	const lost = now?.mayHaveRun ? now.lost.map(({ run }) => run) : [];
+	if ((kind === "approved" || kind === "arrived") && JSON.stringify(lost) !== JSON.stringify(named))
+		throw new Error(`Other runs of what change ${change.n} would do may have happened than were looked at`);
 	const states = now?.cut?.arrived?.states ?? [];
 	const arrived = now?.mayHaveRun === true && states.length > 0 && states.every((one) => one === "there");
 	if (

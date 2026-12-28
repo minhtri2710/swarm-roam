@@ -130,8 +130,9 @@ async function pushing(name: string, sha = "a1a1a1a"): Promise<SwarmId> {
 }
 /** What the board shows of change 1 where it stands, which a decision names. */
 const lastSeen = async (swarm: SwarmId) => {
-	const { evidence, folder, commits, stages, at = 0 } = (await flowOf(swarm)).changes[0]!;
+	const { evidence, folder, commits, stages, at = 0, lost = [] } = (await flowOf(swarm)).changes[0]!;
 	return {
+		lost: lost.map(({ run }) => run),
 		...{ seen: evidence.at(-1)?.n ?? 0, folder },
 		...{ pushes: commits.at(-1)?.pushes ?? [], commands: stages[at]!.commands ?? [] },
 		settings: commits.at(-1)?.settings ?? ORIGIN.settings,
@@ -592,8 +593,9 @@ it("asks a person before a stage that may have run runs again in another change"
 	await submit(swarm, "p1", 3);
 	assert.deepEqual(await now(3), ["approval", true]);
 	await assert.rejects(ready(3), /may have run already.*a person/);
-	const { evidence, folder } = (await flowOf(swarm)).changes.find(({ n }) => n === 3)!;
-	const shown = { ...TARGET, folder, seen: evidence.at(-1)?.n ?? 0, decision: "approved" as const };
+	const { evidence, folder, lost = [] } = (await flowOf(swarm)).changes.find(({ n }) => n === 3)!;
+	const named = { seen: evidence.at(-1)?.n ?? 0, lost: lost.map(({ run }) => run) };
+	const shown = { ...TARGET, folder, ...named, decision: "approved" as const };
 	await as(boss, swarm, (decide, ctx) =>
 		decide.decideStage({ change: 3, stage: "Push", commit: "p1", ...shown }, ctx),
 	);
@@ -796,8 +798,9 @@ it("passes a push that names its branch only once every address has the commit, 
 	const now = async () => (await flowOf(swarm)).changes.find(({ n }) => n === 2)!;
 	const target = { ...TARGET, branch: "main" };
 	const decided = async (decision: "approved" | "arrived", more = {}) => {
-		const seen = (await now()).evidence.at(-1)?.n ?? 0;
-		const asked = { change: 2, stage: "Push", commit: "p1", seen, ...target, ...more, decision };
+		const { evidence, lost = [] } = await now();
+		const named = { seen: evidence.at(-1)?.n ?? 0, lost: lost.map(({ run }) => run) };
+		const asked = { change: 2, stage: "Push", commit: "p1", ...named, ...target, ...more, decision };
 		await as(boss, swarm, (decide, ctx) => decide.decideStage(asked, ctx));
 	};
 	await assert.rejects(decided("approved", { branch: "other" }), /another repository, push address/);
@@ -935,8 +938,15 @@ it("says that git settings put back still need a new approval", async () => {
 });
 
 /** Has a person accept workflow `name` of one stage with `command`, which comes with the push. */
-async function oneStage(swarm: SwarmId, name: string, stage: string, command: string, branch?: string) {
-	const only = { name: stage, by: "anyone" as const, commands: [command], ...(branch && { branch }) };
+async function oneStage(
+	swarm: SwarmId,
+	name: string,
+	stage: string,
+	command: string,
+	branch?: string,
+	approval = false,
+) {
+	const only = { name: stage, by: "anyone" as const, commands: [command], approval, ...(branch && { branch }) };
 	const version = await propose(swarm, name, [{ ...only, waits: true, onFail: "retry" }]);
 	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name, version, accept: true }, ctx));
 }
@@ -953,8 +963,9 @@ async function opened(swarm: SwarmId, n: number, workflow: string, sha: string) 
 		found: (state: "there" | "missing") =>
 			agents(swarm, (work, ctx) => work.looked({ doing, arrived: [state] }, ctx)),
 		decide: async (decision: "approved" | "arrived") => {
-			const seen = (await viewed(swarm, n)).evidence.at(-1)?.n ?? 0;
-			const what = { change: n, stage: name, commit: sha, seen, ...target, decision };
+			const { evidence, lost = [] } = await viewed(swarm, n);
+			const named = { seen: evidence.at(-1)?.n ?? 0, lost: lost.map(({ run }) => run) };
+			const what = { change: n, stage: name, commit: sha, ...named, ...target, decision };
 			await as(boss, swarm, (decide, ctx) => decide.decideStage(what, ctx));
 		},
 		now: async () => {
@@ -1024,4 +1035,107 @@ it("settles no push to another branch with a person's word on one", async () => 
 	await other.found("there");
 	await other.decide("arrived");
 	assert.deepEqual(await main.now(), ["approval", true]);
+});
+
+it("settles no push that does more with a person's word on a plain one", async () => {
+	for (const [name, word, branch] of [
+		["Published", "approved", undefined],
+		["Found", "arrived", "main"],
+	] as const) {
+		const swarm = await working(name);
+		await oneStage(swarm, `${name}More`, "Push", "git push && npm publish", branch);
+		await oneStage(swarm, `${name}Plain`, "Push", "git push", branch);
+		const more = await opened(swarm, 2, `${name}More`, "e1");
+		await more.begin("r2");
+		const plain = await opened(swarm, 3, `${name}Plain`, "e1");
+		if (word === "arrived") await plain.found("there");
+		await plain.decide(word);
+		if (word === "approved") {
+			await plain.begin("r3");
+			const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+			await agents(swarm, (work, ctx) => work.ran({ run: "r3", result }, ctx));
+		}
+		assert.deepEqual(await more.now(), ["approval", true], name);
+		await assert.rejects(more.begin("r4"), /may have run already/, name);
+	}
+});
+
+it("runs nothing again on an approval from before it was lost, whatever another change did since", async () => {
+	for (const [name, word] of [
+		["RunThere", "approved"],
+		["FoundThere", "arrived"],
+	] as const) {
+		const swarm = await working(name);
+		await oneStage(swarm, name, "Push", "git push && npm publish", "main", true);
+		const first = await opened(swarm, 2, name, "e1");
+		await first.decide("approved");
+		await first.begin("r2");
+		const second = await opened(swarm, 3, name, "e1");
+		if (word === "arrived") await second.found("there");
+		await second.decide(word);
+		if (word === "approved") {
+			await second.begin("r3");
+			const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+			await agents(swarm, (work, ctx) => work.ran({ run: "r3", result, arrived: ["there"] }, ctx));
+		}
+		assert.equal((await viewed(swarm, 3)).needs, undefined, name);
+		assert.deepEqual(await first.now(), ["approval", true], name);
+		await assert.rejects(first.begin("r4"), /may have run already/, name);
+	}
+});
+
+it("remembers a lost push of a commit after its change went on with a newer one", async () => {
+	const swarm = await working("Newer");
+	await oneStage(swarm, "NewerPush", "Push", "git push");
+	const first = await opened(swarm, 2, "NewerPush", "e1");
+	await first.begin("r2");
+	await submit(swarm, "e2", 2);
+	const doing = { change: 2, stage: "Push", commit: "e2", caller: caller("ann") };
+	await agents(swarm, (work, ctx) => work.begin({ run: "r3", doing, target: TARGET }, ctx));
+	const second = await opened(swarm, 3, "NewerPush", "e1");
+	assert.deepEqual(await second.now(), ["approval", true]);
+});
+
+it("names the runs an approval decides on, and asks once about each", async () => {
+	const swarm = await working("Named");
+	await oneStage(swarm, "NamedScript", "Release", "./release.sh");
+	await oneStage(swarm, "NamedPush", "Ship", "git push");
+	await oneStage(swarm, "NamedMore", "Both", "git push && npm publish");
+	const script = await opened(swarm, 2, "NamedScript", "e1");
+	await script.begin("r2");
+	const first = await opened(swarm, 3, "NamedPush", "e1");
+	const [lost] = (await viewed(swarm, 3)).lost!;
+	assert.deepEqual([lost!.run, lost!.change, lost!.stage, lost!.commands], ["r2", 2, "Release", ["./release.sh"]]);
+	await assert.rejects(
+		first.begin("r3"),
+		/stage Release of change 2 \(\.\/release\.sh\) began .*On the board a person/,
+	);
+	const blind = { change: 3, stage: "Ship", commit: "e1", seen: 0, ...TARGET, decision: "approved" as const };
+	await as(boss, swarm, (decide, ctx) => assert.rejects(decide.decideStage(blind, ctx), /than were looked at/));
+	await first.decide("approved");
+	await first.begin("r3");
+	const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+	await agents(swarm, (work, ctx) => work.ran({ run: "r3", result }, ctx));
+	const second = await opened(swarm, 4, "NamedPush", "e1");
+	assert.deepEqual(await second.now(), ["stage", false]);
+	// That word was on a plain push: it says nothing of what else a stage does, nor of the script itself.
+	const more = await opened(swarm, 5, "NamedMore", "e1");
+	assert.deepEqual([await more.now(), await script.now()], Array(2).fill(["approval", true]));
+});
+
+it("takes the news that a push arrived for that push only, not for what else its commands do", async () => {
+	for (const [name, command, held] of [
+		["OnlyPush", "git push -q origin HEAD:main", false],
+		["PushAndMore", "git push -q origin HEAD:main && npm publish", true],
+	] as const) {
+		const swarm = await working(name);
+		await oneStage(swarm, name, "Push", command, "main");
+		const first = await opened(swarm, 2, name, "e1");
+		await first.begin("r2");
+		const second = await opened(swarm, 3, name, "e1");
+		await second.found("there");
+		await second.decide("arrived");
+		const third = await opened(swarm, 4, name, "e1");
+		assert.deepEqual(await third.now(), held ? ["approval", true] : ["stage", false], name);
+	}
 });

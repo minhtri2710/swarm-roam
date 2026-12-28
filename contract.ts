@@ -232,6 +232,8 @@ const Look = obj({ at: int(), change: int(), stage: str(), states: Arrived });
 export const Target = obj(TARGET);
 export type Target = Static<typeof Target>;
 
+const RunId = str({ min: 1, max: 64 });
+
 /**
  * What was said or found of one commit at one stage. `approved`, `sentBack` and `goOn` (try again after two failed
  * commits) are a person's, on the `target` they saw, and so is `arrived`: a push that may have run did; `n` numbers a change's evidence.
@@ -251,19 +253,20 @@ export const Evidence = obj({
 	exitCode: opt(union([int(), nul()])),
 	output: opt(str()),
 	target: opt(Target),
+	/** The runs without a result that a person was shown with this decision, and so decided on. */
+	lost: opt(arr(RunId)),
 	/** A hash of the `node_modules` its commands began with; empty: none. */
 	packages: opt(str()),
 });
 export type Evidence = Static<typeof Evidence>;
 
-const RunId = str({ min: 1, max: 64 });
 const DOING = { change: int(), stage: str(), commit: str() };
 const NOTICES = arr(obj({ id: str(), text: str() }));
 /** `begun`: the stages whose commands began and gave no result yet, and the last evidence then; `notices`: what the coordinator was told last. */
 export const Flow = obj({
 	changes: arr(Change),
 	evidence: arr(Evidence),
-	begun: arr(obj({ run: RunId, ...DOING, by: str(), n: int(), target: Target, arrived: opt(Look) })),
+	begun: arr(obj({ run: RunId, ...DOING, by: str(), at: int(), n: int(), target: Target, arrived: opt(Look) })),
 	notices: NOTICES,
 	/** The number of the last evidence when a person last stopped the swarm: approvals up to it no longer count. */
 	stopped: opt(int()),
@@ -288,6 +291,8 @@ export const ChangeView = obj({
 	needs: opt(oneOf("commit", "fix", "decision", "changes", "approval", "stage")),
 	/** Its commands began, and nobody knows how that ended: only a person's new approval lets them run again. */
 	mayHaveRun: opt(bool()),
+	/** The runs that make it so, of whatever change: a decision names them. */
+	lost: opt(arr(obj({ run: RunId, change: int(), stage: str(), commands: arr(str()), at: int() }))),
 	/** What the last look at the push addresses found then. */
 	arrived: opt(Look),
 	/** It waits for an approval once more, as these git settings changed; none named: only their order. */
@@ -409,6 +414,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 						seen: int({ min: 0 }),
 						...TARGET,
 						decision: oneOf("approved", "sentBack", "goOn", "arrived"),
+						/** The runs in `ChangeView.lost` that were shown. */
+						lost: opt(arr(RunId)),
 						note: opt(str({ max: 2_000 })),
 					}),
 				),

@@ -95,7 +95,16 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 		const evidence = evidenceOf(flow, change.n);
 		const now =
 			change.status === "open"
-				? standing(changes, change, stages, evidence, flow.stopped, lostOf(flow, swarm, runs), inARow)
+				? standing(
+						changes,
+						change,
+						stages,
+						evidence,
+						flow.stopped,
+						lostOf(flow, swarm, runs),
+						inARow,
+						flow.evidence,
+					)
 				: undefined;
 		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
 		const newest = change.commits.at(-1);
@@ -115,7 +124,14 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 			evidence,
 			blockers: change.status === "open" ? blockers(changes, change) : [],
 			...(now === undefined ? {} : { at: now.at, needs: now.needs }),
-			...(now?.mayHaveRun ? { mayHaveRun: true } : {}),
+			...(now?.mayHaveRun
+				? {
+						mayHaveRun: true,
+						lost: now.lost.map(({ run, change, stage, target, at }) => ({
+							...{ run, change, stage, at, commands: target.commands },
+						})),
+					}
+				: {}),
 			...(now?.mayHaveRun && now.cut?.arrived ? { arrived: now.cut.arrived } : {}),
 			...(other ? { settingsChanged: changedKeys(before, newest!.settings) } : {}),
 			...(packages.size > 1 ? { packagesChanged: true } : {}),
@@ -232,6 +248,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			next.stopped,
 			lostOf(next, thing, rows.value, own),
 			failedInARow(next.changes, next.evidence, stagesIn),
+			next.evidence,
 		);
 	const add = (next: Flow, one: Omit<Evidence, "n" | "at">) => {
 		next.evidence.push({ ...one, n: (next.evidence.at(-1)?.n ?? 0) + 1, at: Date.now() });
@@ -342,6 +359,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					commit: string;
 					seen: number;
 					decision: Exclude<Evidence["kind"], "result">;
+					lost?: string[];
 					note?: string;
 				} & Target,
 				ctx: Call,
@@ -358,6 +376,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					commands,
 					branch,
 					decision: kind,
+					lost = [],
 					note,
 				} = args;
 				const target = { folder, pushes, settings, commands, ...(branch === undefined ? {} : { branch }) };
@@ -366,7 +385,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					const one = changeOf(next.changes, n);
 					try {
 						const now = standingOf(next, one);
-						mayDecide(one, now, stage, commit, kind);
+						mayDecide(one, now, stage, commit, kind, lost);
 						if (!sameTarget(target, targetOf(one, now!.stage)))
 							throw new Error(`Change ${n} has another repository, push address or command than was looked at`);
 						if ((evidenceOf(next, n).at(-1)?.n ?? 0) !== seen)
@@ -375,13 +394,8 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 						throw invalid("args", (error as Error).message, { message: messages.message("changeMoved") });
 					}
 					const said = note === undefined || note.trim() === "" ? {} : { note };
-					const now = standingOf(next, one)!;
-					const settled = (begun: Flow["begun"][number]) =>
-						kind === "arrived" &&
-						begun.run === now.cut?.run &&
-						sameWork(next.changes, one, now.stage, begun, true);
-					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, target, ...said });
-					next.begun = next.begun.filter((begun) => !settled(begun));
+					const named = lost.length === 0 || kind === "sentBack" || kind === "goOn" ? {} : { lost };
+					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, target, ...named, ...said });
 					return decidedText(one, stage, commit, kind, said.note);
 				}, ctx);
 				return null;
@@ -491,13 +505,11 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 							return changedKeys(known.settings, settings);
 					}
 					const { caller, ...what } = doing;
-					// Those left of runs that were cut off give no result any more.
-					const one = changeOf(next.changes, doing.change);
-					const same = (begun: Flow["begun"][number]) =>
-						begun.change === one.n || sameWork(next.changes, one, stage, begun, true);
+					// Before each command. Runs that gave no result stay: only a person's word settles one.
+					const at = next.begun.find((begun) => begun.run === run)?.at ?? Date.now();
 					next.begun = [
-						...next.begun.filter((begun) => !same(begun)),
-						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0, target },
+						...next.begun.filter((begun) => begun.run !== run),
+						{ run, ...what, by: caller.name, at, n: next.evidence.at(-1)?.n ?? 0, target },
 					];
 					return undefined;
 				}, ctx);

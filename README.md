@@ -104,7 +104,10 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   whatever its folder, sign-in, workflow or stage's name: for a push of the same commit to the same address, and for the
   same commands or stage in the same repository. Commands that don't say `push`, as a release script, may have pushed
   too, so they hold each later push of that commit from the same repository. An address counts as the same with or without
-  `.git` or a slash at its end and in its `ssh` or `https` form. Only a person drops such a change.
+  `.git` or a slash at its end and in its `ssh` or `https` form. The question names each such run: its change, stage, commands and
+  time. Your answer is on those runs, and later plain pushes of the commit don't ask about them again; the change whose own
+  run was lost still does, and so does a stage whose commands do more than push, unless your answer was on the same commands.
+  That a push arrived settles only commands that are nothing but that push. Only a person drops such a change.
 - What is kept of a command and its output, in stages and in checks, has secrets of well-known shapes blanked (tokens,
   keys, passwords in addresses). Others get through, and everyone who may read the swarm sees them. The agent's own
   conversation shows the output as its `bash` tool gives it.

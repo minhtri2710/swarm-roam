@@ -166,11 +166,11 @@ const decide = (
 	decision: "approved" | "sentBack" | "goOn" | "arrived" = "approved",
 ) =>
 	asOwner((to, flow, ctx) => {
-		const { evidence, folder, commits, stages } = flow().changes.find(({ n }) => n === change)!;
+		const { evidence, folder, commits, stages, lost = [] } = flow().changes.find(({ n }) => n === change)!;
 		const { commands = [], branch } = stages.find(({ name }) => name === stage)!;
 		const { pushes, settings } = commits.at(-1)!;
 		const what = { folder, pushes, settings, commands, ...(branch && { branch }) };
-		const shown = { seen: evidence.at(-1)?.n ?? 0, ...what };
+		const shown = { seen: evidence.at(-1)?.n ?? 0, lost: lost.map(({ run }) => run), ...what };
 		return to.decideStage({ change, stage, commit, ...shown, decision }, ctx);
 	});
 /** Has a member run `code`; its answer. */
