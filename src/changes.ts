@@ -9,6 +9,7 @@ import {
 	type Evidence,
 	MAX_OPEN_CHANGES,
 	type Stage,
+	type Target,
 	type Workflow,
 } from "../contract.ts";
 
@@ -109,6 +110,13 @@ export function waiting(changes: readonly Change[], n: number, after: readonly n
 export const blockers = (changes: readonly Change[], change: Change): number[] =>
 	change.after.filter((n) => changes.find((other) => other.n === n)?.status !== "done");
 
+/** What `stage` runs on for the newest commit of `change`. */
+export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage): Target => ({
+	...{ folder, pushes: commits.at(-1)?.pushes ?? [], commands },
+});
+export const sameTarget = (a: Target, b: Target) =>
+	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
+
 /** Where open change `change` stands; undefined: every stage passed. */
 export function standing(
 	changes: readonly Change[],
@@ -133,7 +141,9 @@ export function standing(
 			return failed.size < 2 ? "fix" : "decision";
 		}
 		if (stage.waits && blockers(changes, change).length > 0) return "changes";
-		if (stage.approval && !here.some(({ kind }) => kind === "approved")) return "approval";
+		const approves = ({ kind, target }: Evidence) =>
+			kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
+		if (stage.approval && !here.some(approves)) return "approval";
 		return "stage";
 	};
 	return { at, stage, needs: needs() };

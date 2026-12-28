@@ -87,12 +87,13 @@ const CONVERSATIONS = ["", "coordinator", "ann", "vera"];
 const caller = (name: string) => ({ name, conversation: String(CONVERSATIONS.indexOf(name)) as never });
 const said = () => [...heard.values()].filter((text) => !text.startsWith("Approved:"));
 
+const ORIGIN = { pushes: ["https://example.com/repo"] };
 const flowOf = (swarm: SwarmId) => agents(swarm, async (work) => work.flow.value);
 const propose = (swarm: SwarmId, name = "Release", stages = STAGES) =>
 	agents(swarm, (work, ctx) => work.propose({ name, stages, why: "So", by: "coordinator" }, ctx));
 const submit = (swarm: SwarmId, sha: string, change = 1) =>
 	agents(swarm, (work, ctx) =>
-		work.submit({ change, sha, lines: 3, by: "ann", conversation: caller("ann").conversation }, ctx),
+		work.submit({ change, sha, lines: 3, ...ORIGIN, by: "ann", conversation: caller("ann").conversation }, ctx),
 	);
 const answers = (swarm: SwarmId, stage: string, by: string, item: string, commit: string) =>
 	agents(swarm, (work, ctx) =>
@@ -121,8 +122,15 @@ async function pushing(name: string, sha = "a1a1a1a"): Promise<SwarmId> {
 	await answers(swarm, "Judge", "vera", "one change", sha);
 	return swarm;
 }
-/** The number of the last evidence of change 1, as the board shows it. */
-const lastSeen = async (swarm: SwarmId) => (await flowOf(swarm)).changes[0]!.evidence.at(-1)?.n ?? 0;
+/** What the board shows of change 1 where it stands, which a decision names. */
+const lastSeen = async (swarm: SwarmId) => {
+	const { evidence, folder, commits, stages, at = 0 } = (await flowOf(swarm)).changes[0]!;
+	return {
+		...{ seen: evidence.at(-1)?.n ?? 0, folder },
+		...{ pushes: commits.at(-1)?.pushes ?? [], commands: stages[at]!.commands ?? [] },
+	};
+};
+const TARGET = { folder: "/repo", ...ORIGIN, commands: ["git push"] };
 const PUSH = (commit = "a1a1a1a") => ({ change: 1, stage: "Push", commit });
 
 it("lets only who may edit Swarm's settings accept a workflow, and tells the coordinator", async () => {
@@ -175,21 +183,24 @@ it("keeps the version a change began with when a newer one is accepted", async (
 
 it("approves the commit a person saw and no other, and tells the coordinator once", async () => {
 	const swarm = await pushing("Approve");
+	const shown = await lastSeen(swarm);
 	const [bob, old] = [await k.person("Bob"), PUSH()];
 	readers.add(callerKey(bob));
 	await as(bob, swarm, (decide, ctx) =>
-		refused(decide.decideStage({ ...old, seen: 0, decision: "approved" }, ctx), "forbidden", "mayNotSend"),
+		refused(decide.decideStage({ ...old, ...shown, decision: "approved" }, ctx), "forbidden", "mayNotSend"),
 	);
 	const doing = { ...old, caller: caller("coordinator") };
 	await agents(swarm, (work, ctx) => assert.rejects(work.ready(doing, ctx), /waits for a person's approval/));
-	await agents(swarm, (work, ctx) => assert.rejects(work.begin({ run: "r0", doing }, ctx), /waits for a person/));
+	await agents(swarm, (work, ctx) =>
+		assert.rejects(work.begin({ run: "r0", doing, target: TARGET }, ctx), /waits for a person/),
+	);
 	await submit(swarm, "b2b2b2b");
 	await as(boss, swarm, (decide, ctx) =>
-		assert.rejects(decide.decideStage({ ...old, seen: 0, decision: "approved" }, ctx), /is at b2b2b2b now/),
+		assert.rejects(decide.decideStage({ ...old, ...shown, decision: "approved" }, ctx), /is at b2b2b2b now/),
 	);
 	await answers(swarm, "Self-check", "ann", "narrow", "b2b2b2b");
 	await answers(swarm, "Judge", "vera", "one change", "b2b2b2b");
-	const now = { ...PUSH("b2b2b2b"), seen: await lastSeen(swarm), decision: "approved" as const };
+	const now = { ...PUSH("b2b2b2b"), ...(await lastSeen(swarm)), decision: "approved" as const };
 	const before = said().length;
 	const both = await as(boss, swarm, (decide, ctx) =>
 		Promise.allSettled([decide.decideStage(now, ctx), decide.decideStage(now, ctx)]),
@@ -201,7 +212,7 @@ it("approves the commit a person saw and no other, and tells the coordinator onc
 
 it("sends a commit back for a person, and takes no push of it then", async () => {
 	const swarm = await pushing("Send back");
-	const back = { ...PUSH(), seen: await lastSeen(swarm), decision: "sentBack" as const, note: "Too wide" };
+	const back = { ...PUSH(), ...(await lastSeen(swarm)), decision: "sentBack" as const, note: "Too wide" };
 	const ann = await k.person("Anna");
 	readers.add(callerKey(ann));
 	await as(ann, swarm, (decide, ctx) => refused(decide.decideStage(back, ctx), "forbidden", "mayNotSend"));
@@ -215,7 +226,10 @@ it("sends a commit back for a person, and takes no push of it then", async () =>
 	await agents(swarm, (work, ctx) => assert.rejects(work.ready(doing, ctx), /needs a new commit/));
 	await as(boss, swarm, async (decide, ctx) => {
 		const seen = await lastSeen(swarm);
-		await assert.rejects(decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx), /doesn't wait for that/);
+		await assert.rejects(
+			decide.decideStage({ ...PUSH(), ...seen, decision: "approved" }, ctx),
+			/doesn't wait for that/,
+		);
 	});
 	await submit(swarm, "b2b2b2b");
 	assert.equal((await flowOf(swarm)).changes[0]!.at, 0);
@@ -236,7 +250,7 @@ it("goes on after two failed commits only by a person's word, then for two more"
 	const needs = async () => (await flowOf(swarm)).changes[0]!.needs;
 	const goOn = async (commit: string) => ({
 		...{ change: 1, stage: "Self-check", commit },
-		...{ seen: await lastSeen(swarm), decision: "goOn" as const },
+		...{ ...(await lastSeen(swarm)), decision: "goOn" as const },
 	});
 	await submit(swarm, "a1");
 	await fail("a1");
@@ -260,15 +274,38 @@ it("goes on after two failed commits only by a person's word, then for two more"
 it("takes a decision only on the evidence the person saw", async () => {
 	const swarm = await pushing("Evidence");
 	const seen = await lastSeen(swarm);
-	for (const other of [seen - 1, seen + 1])
+	for (const other of [seen.seen - 1, seen.seen + 1])
 		await as(boss, swarm, (decide, ctx) =>
 			assert.rejects(
-				decide.decideStage({ ...PUSH(), seen: other, decision: "approved" }, ctx),
+				decide.decideStage({ ...PUSH(), ...seen, seen: other, decision: "approved" }, ctx),
 				/There is newer evidence/,
 			),
 		);
 	assert.equal((await flowOf(swarm)).changes[0]!.needs, "approval");
-	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx));
+	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), ...seen, decision: "approved" }, ctx));
+});
+
+it("approves only the repository, push address and command shown, and lets no other run", async () => {
+	const swarm = await pushing("Target");
+	const seen = await lastSeen(swarm);
+	const others = [{ folder: "/other" }, { pushes: ["https://example.com/other"] }, { commands: ["git push -f"] }];
+	for (const other of others)
+		await as(boss, swarm, (decide, ctx) =>
+			refused(
+				decide.decideStage({ ...PUSH(), ...seen, ...other, decision: "approved" }, ctx),
+				"invalid",
+				"changeMoved",
+			),
+		);
+	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), ...seen, decision: "approved" }, ctx));
+	const [one] = (await flowOf(swarm)).changes;
+	assert.deepEqual(one!.evidence.at(-1)!.target, TARGET);
+	const doing = { ...PUSH(), caller: caller("ann") };
+	for (const other of others)
+		await agents(swarm, (work, ctx) =>
+			assert.rejects(work.begin({ run: "r1", doing, target: { ...TARGET, ...other } }, ctx), /make a new commit/),
+		);
+	await agents(swarm, (work, ctx) => work.begin({ run: "r1", doing, target: TARGET }, ctx));
 });
 
 it("keeps the repository of a change once a commit was submitted", async () => {
@@ -282,18 +319,18 @@ it("keeps the repository of a change once a commit was submitted", async () => {
 
 it("records only commands that were allowed to begin, and their result once", async () => {
 	const swarm = await pushing("Ran");
-	const approval = { ...PUSH(), seen: await lastSeen(swarm), decision: "approved" as const };
+	const approval = { ...PUSH(), ...(await lastSeen(swarm)), decision: "approved" as const };
 	await as(boss, swarm, (decide, ctx) => decide.decideStage(approval, ctx));
 	const result = { pass: true, command: "git push", exitCode: 0, output: "" };
 	const doing = { ...PUSH(), caller: caller("ann") };
 	await agents(swarm, async (work, ctx) => {
 		await assert.rejects(work.ran({ run: "never", result }, ctx), /began under no stage/);
-		await work.begin({ run: "r1", doing }, ctx);
-		await work.begin({ run: "r2", doing }, ctx);
+		await work.begin({ run: "r1", doing, target: TARGET }, ctx);
+		await work.begin({ run: "r2", doing, target: TARGET }, ctx);
 		await assert.rejects(work.ran({ run: "r1", result }, ctx), /began under no stage/);
 		await work.ran({ run: "r2", result: { ...result, pass: false, exitCode: 1 } }, ctx);
 		await assert.rejects(work.ran({ run: "r2", result }, ctx), /began under no stage/);
-		await work.begin({ run: "r3", doing }, ctx);
+		await work.begin({ run: "r3", doing, target: TARGET }, ctx);
 		await work.ran({ run: "r3", result }, ctx);
 	});
 	const [one] = (await flowOf(swarm)).changes;
@@ -351,7 +388,7 @@ it("tells a decision that was saved and then cut off once the server is back, on
 			reached.resolve();
 			return new Promise(() => {});
 		};
-		void decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx).catch(() => {});
+		void decide.decideStage({ ...PUSH(), ...seen, decision: "approved" }, ctx).catch(() => {});
 		await reached.promise;
 		host.root = run;
 	});
@@ -416,7 +453,7 @@ it("keeps a decision when the coordinator can't be told, says so, and tells it l
 		throw invalid("args", "The session's work ended");
 	};
 	await as(boss, swarm, (decide, ctx) =>
-		refused(decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx), "forbidden", "savedNotTold"),
+		refused(decide.decideStage({ ...PUSH(), ...seen, decision: "approved" }, ctx), "forbidden", "savedNotTold"),
 	);
 	sent = async () => {};
 	assert.equal((await flowOf(swarm)).changes[0]!.needs, "stage");

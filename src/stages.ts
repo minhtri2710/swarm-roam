@@ -122,7 +122,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 		const repo = await Repo.at(envOf(api), context, folder);
 		const own = await Repo.at(envOf(api), context).catch(() => undefined);
 		const sha = await (own?.main === repo.main ? own : repo).commit(name);
-		return { sha, lines: await repo.lines(sha) };
+		return { sha, lines: await repo.lines(sha), pushes: await repo.pushes() };
 	};
 
 	return [
@@ -238,13 +238,17 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 					await inLine(
 						place,
 						async (run, held) => {
-							await work(swarm, held, (to, ctx) => to.begin({ run, doing }, ctx));
 							const repo = await Repo.at(envOf(api), held, folder);
 							const shell = agentShell(api, held, {
 								...(minutes === undefined ? {} : { timeout: minutes * 60 }),
 								...(heavy ? { heavy: lane ? "lane" : "own" } : {}),
 							});
-							const failed = await repo.check(shortId(swarm), commit, commands, shell);
+							// Before each command: one that ran may have changed where a push goes.
+							const failed = await repo.check(shortId(swarm), commit, commands, async (command, at) => {
+								const target = { folder, pushes: await repo.pushes(at), commands };
+								await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
+								return shell(command, at);
+							});
 							const passed = { command: commands.join("\n"), exitCode: 0, output: "" };
 							const result = { pass: failed === undefined, ...(failed ?? passed) };
 							// They ran, so it is recorded, also when the swarm was stopped at that moment.

@@ -26,6 +26,7 @@ import {
 	type SwarmId,
 	SwarmKind,
 	type SwarmState,
+	type Target,
 	type Workflow,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
@@ -40,8 +41,10 @@ import {
 	opened,
 	ordered,
 	passes,
+	sameTarget,
 	standing,
 	submitted,
+	targetOf,
 	waiting,
 } from "./changes.ts";
 import { decidedText, droppedText, workflowText } from "./prompts.ts";
@@ -211,8 +214,10 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				);
 	};
 	const commands = (next: Flow, doing: Doing) => {
-		const { commands, name } = allowed(next, doing);
+		const stage = allowed(next, doing);
+		const { commands, name } = stage;
 		if (commands === undefined) throw new Error(`Stage ${name} has no commands: answer its items`);
+		return stage;
 	};
 
 	return {
@@ -230,23 +235,27 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					seen: number;
 					decision: "approved" | "sentBack" | "goOn";
 					note?: string;
-				},
+				} & Target,
 				ctx: Call,
 			) => {
 				const by = await mayDecideHere(ctx);
-				const { change: n, stage, commit, seen, decision: kind, note } = args;
+				const { change: n, stage, commit, seen, folder, pushes, commands, decision: kind, note } = args;
+				const target = { folder, pushes, commands };
 				await telling((next) => {
 					unfinished();
 					const one = changeOf(next.changes, n);
 					try {
-						mayDecide(one, standingOf(next, one), stage, commit, kind);
+						const now = standingOf(next, one);
+						mayDecide(one, now, stage, commit, kind);
+						if (!sameTarget(target, targetOf(one, now!.stage)))
+							throw new Error(`Change ${n} has another repository, push address or command than was looked at`);
 						if ((evidenceOf(next, n).at(-1)?.n ?? 0) !== seen)
 							throw new Error(`There is newer evidence for change ${n} than was looked at`);
 					} catch (error) {
 						throw invalid("args", (error as Error).message, { message: messages.message("changeMoved") });
 					}
 					const said = note === undefined || note.trim() === "" ? {} : { note };
-					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, ...said });
+					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, target, ...said });
 					return decidedText(one, stage, commit, kind, said.note);
 				}, ctx);
 				return null;
@@ -325,9 +334,13 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				ruled(() => commands(stored.value.value, doing));
 				return null;
 			},
-			begin: async ({ run, doing }: { run: string; doing: Doing }, ctx: Call) => {
+			begin: async ({ run, doing, target }: { run: string; doing: Doing; target: Target }, ctx: Call) => {
 				await change((next) => {
-					commands(next, doing);
+					const stage = commands(next, doing);
+					if (!sameTarget(target, targetOf(changeOf(next.changes, doing.change), stage)))
+						throw new Error(
+							`Change ${doing.change} would push to ${target.pushes.join(", ")} now, not where it did when its commit was submitted: put that back, or make a new commit, an empty one will do`,
+						);
 					const { caller, ...what } = doing;
 					// One left of a run that was cut off gives no result any more.
 					next.begun = [

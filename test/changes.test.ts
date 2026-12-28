@@ -14,6 +14,7 @@ import {
 	passes,
 	standing,
 	submitted,
+	targetOf,
 	waiting,
 } from "../src/changes.ts";
 
@@ -35,7 +36,7 @@ const caller = (name: string, verifier = false): Caller => ({
 });
 const [ann, vera, main] = [caller("ann"), caller("vera", true), caller("coordinator")];
 const commit = (sha: string, by = ann, lines = 10): Commit => ({
-	...{ sha, by: by.name, conversation: by.conversation, at: 1, lines },
+	...{ sha, by: by.name, conversation: by.conversation, at: 1, lines, pushes: ["r"] },
 });
 const change = (n: number, more: Partial<Change> = {}): Change => ({
 	...{ n, title: `Change ${n}`, folder: "/repo", workflow: "Release", version: 1 },
@@ -63,6 +64,7 @@ function trial(after: number[] = [], others: Change[] = []) {
 		decides: (kind: "approved" | "sentBack" | "goOn", stage: string, sha = newest()) => {
 			mayDecide(one, now(), stage, sha, kind);
 			add(kind, kind !== "sentBack", "Beowulf", stage, sha);
+			evidence.at(-1)!.target = targetOf(one, STAGES.find(({ name }) => name === stage)!);
 		},
 	};
 }

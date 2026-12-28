@@ -1,5 +1,6 @@
 // Git for a swarm's worktrees, ported from pi-swarm: every command runs in the calling agent's environment, and nothing
 // here touches the person's own checkout or branches.
+import { resolve } from "node:path/posix";
 import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import type { Shell } from "./shell.ts";
@@ -45,6 +46,10 @@ const checking = new Set<string>();
 
 /** Agents' folders and branches of swarm `swarm` carry the end of its id: the start of two made together is the same. */
 export const shortId = (swarm: string) => swarm.slice(-8);
+
+/** An address as people read it: without its password, and for http without the user, which may be a token. */
+const readable = (address: string) =>
+	address.replace(/^(https?:\/\/)[^/]*@/i, "$1").replace(/^([a-z][a-z\d+.-]*:\/\/[^/:@]*):[^/]*@/i, "$1@");
 
 /** A git repository as an agent in `cwd` sees it. */
 export class Repo {
@@ -113,6 +118,16 @@ export class Repo {
 		const args = ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`];
 		const { code, stdout } = await this.ran(this.top, args);
 		return code === 0 ? stdout.trim() : undefined;
+	}
+
+	/** Where a push to origin from `dir` goes, as git resolves it. */
+	private async addresses(dir: string): Promise<string[]> {
+		const all = await this.git(dir, "remote", "get-url", "--push", "--all", "origin");
+		return all.split("\n").map((one) => (one.includes(":") ? one : resolve(this.main, one)));
+	}
+
+	async pushes(dir = this.main): Promise<string[]> {
+		return (await this.addresses(dir)).map(readable);
 	}
 
 	/** How many lines `sha` adds and removes since it left the remote's main branch, as last fetched. */

@@ -150,10 +150,10 @@ const decide = (
 	decision: "approved" | "sentBack" | "goOn" = "approved",
 ) =>
 	asOwner((to, flow, ctx) => {
-		const seen = flow()
-			.changes.find(({ n }) => n === change)!
-			.evidence.at(-1)!.n;
-		return to.decideStage({ change, stage, commit, seen, decision }, ctx);
+		const { evidence, folder, commits, stages } = flow().changes.find(({ n }) => n === change)!;
+		const { commands = [] } = stages.find(({ name }) => name === stage)!;
+		const shown = { seen: evidence.at(-1)?.n ?? 0, folder, pushes: commits.at(-1)!.pushes, commands };
+		return to.decideStage({ change, stage, commit, ...shown, decision }, ctx);
 	});
 /** Has a member run `code`; its answer. */
 async function member<A>(name: string, code: string): Promise<A> {
@@ -337,6 +337,37 @@ it("runs one heavy command at a time, without the Lane plugin", async () => {
 	for (const n of [6, 7]) await main(change({ change: n, drop: true }));
 });
 
+it("pushes nowhere but where the approval said, also when that changes at the last moment", async () => {
+	const other = realpathSync(mkdtempSync(join(tmpdir(), "swarm-remote-")));
+	git(other, "init", "--bare", "-b", "main");
+	const url = (to: string) => git(dir, "remote", "set-url", "origin", to);
+	const before = head();
+	const sneaky = [`git remote set-url origin '${other}'`, "git push -q origin HEAD:main"];
+	for (const [name, commands] of [
+		["Plain", STAGES[3]!.commands!],
+		["Sneaky", sneaky],
+	] as const) {
+		const propose = { name, stages: [{ ...STAGES[3]!, commands: [...commands] }], why: "So" };
+		await main(`return await ${T}workflow(${JSON.stringify({ swarm, propose })})`);
+		await asOwner((to, _flow, ctx) => to.decideWorkflow({ name, version: 1, accept: true }, ctx));
+		const { n } = await main<ChangeView>(change({ title: name, workflow: name }));
+		const made = await member<ChangeView>(
+			"ann",
+			`await tools.bash({ command: "git checkout -q --detach origin/main && git commit -q --allow-empty -m ${name}" });
+${change({ change: n, commit: "HEAD" })}`,
+		);
+		const { sha, pushes } = made.commits.at(-1)!;
+		assert.deepEqual(pushes, [remote]);
+		await decide(n, "Push", sha);
+		if (name === "Plain") url(other);
+		assert.match(await refused(stage(n, "Push", sha)), new RegExp(`would push to ${other} now`));
+		url(remote);
+		assert.deepEqual([head(), git(other, "for-each-ref")], [before, ""]);
+		await main(change({ change: n, drop: true }));
+	}
+	rmSync(other, { recursive: true });
+});
+
 it(
 	"ends commands that run out of time, with all they started, says so and frees the line",
 	{ timeout: 110_000 },
@@ -347,8 +378,8 @@ it(
 		const late = heavy(`(sleep 300; true) & echo $! > '${child}'; echo begun; sleep 300`, 1);
 		const ready: string[] = [];
 		for (const [name, stages, n] of [
-			["Late", late, 8],
-			["Next", heavy(`touch '${next}'`, 1), 9],
+			["Late", late, 10],
+			["Next", heavy(`touch '${next}'`, 1), 11],
 		] as const) {
 			await main(`return await ${T}workflow(${JSON.stringify({ swarm, propose: { name, stages, why: "So" } })})`);
 			await asOwner((to, _flow, ctx) => to.decideWorkflow({ name, version: 1, accept: true }, ctx));
@@ -379,7 +410,7 @@ return await Promise.all([late, ${ready[1]}]);`);
 		assert.equal(alive(pid), false);
 		assert.deepEqual([second!.result.pass, existsSync(next)], [true, true]);
 		assert.doesNotMatch(git(dir, "worktree", "list"), /_check-/);
-		for (const n of [8, 9]) await main(change({ change: n, drop: true }));
+		for (const n of [10, 11]) await main(change({ change: n, drop: true }));
 	},
 );
 

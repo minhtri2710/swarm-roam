@@ -172,8 +172,12 @@ export const Workflow = obj({
 });
 export type Workflow = Static<typeof Workflow>;
 
-/** `lines`: how many it changes against the remote's main branch. */
-export const Commit = obj({ sha: str(), by: str(), conversation: ConversationKey, at: int(), lines: int() });
+const Pushes = arr(str(), { max: 20 });
+/** `lines`: how many it changes against the remote's main branch; `pushes`: where a push to origin went then. */
+export const Commit = obj({
+	...{ sha: str(), by: str(), conversation: ConversationKey, at: int(), lines: int() },
+	pushes: Pushes,
+});
 export type Commit = Static<typeof Commit>;
 
 /** `after`: the changes that must be done first; `version`: of the workflow it began with, and keeps. */
@@ -199,9 +203,14 @@ export const Answer = obj({
 });
 export type Answer = Static<typeof Answer>;
 
+/** What a stage's commands run on: the change's repository, where a push from it goes, and the commands. */
+const TARGET = { folder: FOLDER, pushes: Pushes, commands: arr(str()) };
+export const Target = obj(TARGET);
+export type Target = Static<typeof Target>;
+
 /**
  * What was said or found of one commit at one stage. `approved`, `sentBack` and `goOn` (try again after two failed
- * commits) are a person's; `n` numbers a change's evidence.
+ * commits) are a person's, on the `target` they saw; `n` numbers a change's evidence.
  */
 export const Evidence = obj({
 	n: int(),
@@ -217,6 +226,7 @@ export const Evidence = obj({
 	command: opt(str()),
 	exitCode: opt(union([int(), nul()])),
 	output: opt(str()),
+	target: opt(Target),
 });
 export type Evidence = Static<typeof Evidence>;
 
@@ -334,11 +344,12 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 		.addMembers({
 			state: { flow: FlowView },
 			methods: {
-				/** `stage`, `commit`, `seen` (the number of the change's last evidence, 0: none): refused once they are others. */
+				/** What a person saw (`seen`: the number of the change's last evidence, 0: none): refused once any is another. */
 				decideStage: method(
 					obj({
 						...DOING,
 						seen: int({ min: 0 }),
+						...TARGET,
 						decision: oneOf("approved", "sentBack", "goOn"),
 						note: opt(str({ max: 2_000 })),
 					}),
@@ -348,14 +359,20 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				propose: method(obj({ ...PROPOSAL, by: By }), int()),
 				openChange: method(obj({ title: TITLE, folder: FOLDER, after: After, workflow: opt(str()) }), int()),
 				updateChange: method(obj({ change: int(), after: opt(After), folder: opt(FOLDER) })),
-				submit: method(obj({ change: int(), sha: str(), lines: int(), by: By, conversation: ConversationKey })),
+				submit: method(
+					obj({
+						...{ change: int(), sha: str(), lines: int(), by: By, conversation: ConversationKey },
+						pushes: Pushes,
+					}),
+				),
 				/** As `dropChange`, for agents. */
 				giveUp: method(obj({ change: int() })),
 				/** Answers whether they pass. */
 				answer: method(obj({ doing: Doing, answers: arr(Answer, { max: 20 }) }), bool()),
 				/** Refuses commands that may not begin now, before they wait for their turn. */
 				ready: method(Doing),
-				begin: method(obj({ run: RunId, doing: Doing })),
+				/** `target`: as the worker found it right before a command. */
+				begin: method(obj({ run: RunId, doing: Doing, target: Target })),
 				/** The result of a run that `begin` allowed. */
 				ran: method(obj({ run: RunId, result: Ran })),
 			},

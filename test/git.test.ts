@@ -281,3 +281,12 @@ it("counts a commit's lines against the remote's main branch, and says in plain 
 	git(dir, "push", "origin", `${base}:refs/heads/main`);
 	assert.equal(await repo.lines(sha), 2);
 });
+
+it("reads where a push goes, without the password in an address", async () => {
+	git(dir, "remote", "add", "origin", "https://ann:hunter2@example.com/a.git");
+	assert.deepEqual(await repo.pushes(), ["https://example.com/a.git"]);
+	git(dir, "remote", "set-url", "--push", "origin", "short:b.git");
+	git(dir, "config", "url.ssh://git@example.com/team/.insteadOf", "short:");
+	git(dir, "remote", "set-url", "--push", "--add", "origin", "../c.git");
+	assert.deepEqual(await repo.pushes(), ["ssh://git@example.com/team/b.git", join(dir, "../c.git")]);
+});

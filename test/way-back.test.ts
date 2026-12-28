@@ -168,7 +168,9 @@ const changes = () =>
 type Decides = { decideStage(args: object, ctx: Call): Promise<unknown> };
 type Work = NonNullable<ReturnType<typeof workOf>>;
 const workOf = (ref: Awaited<ReturnType<typeof newOf>>) => withTicks(ref, "work");
-const LINES = { sha: "a".repeat(40), lines: 1, by: "coordinator", conversation: "1" as never };
+const PUSHES = { pushes: ["https://example.com/r"] };
+const TARGET = { folder: "/r", ...PUSHES, commands: ["git push"] };
+const LINES = { sha: "a".repeat(40), lines: 1, ...PUSHES, by: "coordinator", conversation: "1" as never };
 
 it("opens a swarm in the version before, in this one, and in both again", { skip: !known }, async () => {
 	const first = await go();
@@ -207,13 +209,13 @@ it("opens a swarm in the version before, in this one, and in both again", { skip
 	for (const decision of ["approved", "sentBack", "goOn"] as const)
 		await link.root(async (ctx) => {
 			const ref = await ctx.get(SwarmKind.contract, { workspace: session, thing });
-			const asked = { change: 1, stage: "Push", commit: LINES.sha, seen: 0, decision };
+			const asked = { change: 1, stage: "Push", commit: LINES.sha, seen: 0, ...TARGET, decision };
 			const call = async () => (ref as unknown as Decides).decideStage(asked, ctx);
 			await assert.rejects(call, /forbidden|may not|not a function/i);
 		}, context);
 	await flow((ref, ctx) =>
 		withTicks(ref, "decide")!.decideStage(
-			{ change: 1, stage: "Push", commit: LINES.sha, seen: 0, decision: "approved" },
+			{ change: 1, stage: "Push", commit: LINES.sha, seen: 0, ...TARGET, decision: "approved" },
 			ctx,
 		),
 	);
