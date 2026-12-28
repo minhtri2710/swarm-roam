@@ -473,3 +473,27 @@ it("gives a stage a copy of the settings it signs in with, and no others", async
 		else process.env.GIT_CONFIG_GLOBAL = before;
 	}
 });
+
+/** What a look at `branch` finds at each push address of the repository. */
+const look = async (sha: string, branch: string) => {
+	let found: string[] = [];
+	const after = async (gitDir: string) => {
+		found = await repo.arrived(gitDir, sha, branch);
+	};
+	assert.equal(await repo.check("s1", sha, [], shell, { after }), undefined);
+	return found;
+};
+
+it("takes no tag for the branch of the same name when it looks whether a push arrived", async () => {
+	const remote = realpathSync(mkdtempSync(join(tmpdir(), "swarm remote ")));
+	dirs.push(remote);
+	git(remote, "init", "--bare", "-b", "main");
+	git(dir, "remote", "add", "origin", remote);
+	const sha = commit(dir, "a.txt", "two\n");
+	git(dir, "push", "-q", "origin", `${sha}:refs/tags/release`);
+	assert.deepEqual(await look(sha, "release"), ["missing"]);
+	git(dir, "push", "-q", "origin", `${base}:refs/heads/release`);
+	assert.deepEqual(await look(sha, "release"), ["missing"]);
+	git(dir, "push", "-q", "origin", `${sha}:refs/heads/release`);
+	assert.deepEqual(await look(sha, "release"), ["there"]);
+});
