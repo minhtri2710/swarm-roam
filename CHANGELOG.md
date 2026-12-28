@@ -6,8 +6,8 @@
   now** and **Open the board**. It approves only the plan it shows, and closes once that is approved or replaced.
 - The board shows the tasks that are not done without a press: blocked, then in progress, then open. The done ones are
   folded below them. The newest post comes first.
-- The board's head is about half as high on a narrow page: two lines of the goal, then who works now ("3 of 8 working")
-  beside **Stop members** and **Edit plan**. Only the chosen tab has a line under it.
+- Once a plan is approved, the board's head is lower: two lines of the goal, then who works now ("3 of 8 working") with
+  **Stop members** and **Edit plan**, in one row where the board is wide enough. Only the chosen tab has a line under it.
 - **Stop members** is also there while a changed plan waits for approval and members still work.
 - **Edit plan** has fields as wide as the page, and says above **Save plan** why a save was refused.
 - The keyboard goes on where it was: into the plan's form, back to **Edit plan**, and to the state after an approval.

@@ -191,6 +191,10 @@
 }
 
 .list {
+	padding-inline-start: 1.25rem;
+}
+
+.card .list {
 	padding: 0;
 	list-style: none;
 }

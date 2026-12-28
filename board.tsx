@@ -41,8 +41,10 @@ export function Board({ held, workspace }: Props) {
 	const [edited, setEdited] = useState(false);
 	const stateLine = useRef<HTMLParagraphElement>(null);
 	const [picked, setPicked] = useState<string>();
-	// The tabs move up to where Approve was: a second press of a double one picks none.
-	const slid = useTooSoon(String(swarm.approved), false);
+	/** How often the goal was opened or folded: what is below it moves. */
+	const [folds, setFolds] = useState(0);
+	// The tabs move up to where Approve or Show less was: a second press of a double one picks none.
+	const slid = useTooSoon(`${swarm.approved} ${folds}`, false);
 	const decide = swarm.finished === undefined ? held.can.decide : undefined;
 	const edit = (on: boolean) => {
 		setEditing(on);
@@ -77,7 +79,7 @@ export function Board({ held, workspace }: Props) {
 		<div className={styles.board} data-swarm-board="">
 			<div className={styles.head}>
 				<Bee crowned large state={bee(COORDINATOR).state} />
-				<Fold lines={2} text={swarm.goal} />
+				<Fold lines={2} onFold={() => setFolds(folds + 1)} text={swarm.goal} />
 				<div className={styles.now}>
 					<Text
 						className={`${styles.faded} ${styles.state}`}
@@ -97,6 +99,7 @@ export function Board({ held, workspace }: Props) {
 						<Actions
 							decide={decide}
 							edited={edited}
+							folds={folds}
 							onEdit={() => edit(true)}
 							onGone={() => stateLine.current?.focus()}
 							subagents={subagents}
@@ -265,7 +268,15 @@ function Post({ note, bee }: { readonly note: Note; readonly bee: (name: string)
 }
 
 /** A text, one that is longer cut after `lines` lines until opened. */
-function Fold({ text, lines = 4 }: { readonly text: string; readonly lines?: number }) {
+function Fold({
+	text,
+	lines = 4,
+	onFold,
+}: {
+	readonly text: string;
+	readonly lines?: number;
+	readonly onFold?: () => void;
+}) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
 	const [long, setLong] = useState(false);
@@ -291,7 +302,10 @@ function Fold({ text, lines = 4 }: { readonly text: string; readonly lines?: num
 					className={styles.more}
 					density="compact"
 					hierarchy="tertiary"
-					onClick={() => setOpen(!open)}
+					onClick={() => {
+						setOpen(!open);
+						onFold?.();
+					}}
 				>
 					{t(open ? "less" : "more")}
 				</Button>
@@ -322,6 +336,7 @@ function Actions({
 	working,
 	waiting,
 	edited,
+	folds,
 	onEdit,
 	onGone,
 }: {
@@ -334,6 +349,8 @@ function Actions({
 	readonly waiting: ReactNode;
 	/** The plan's form was just closed: the keyboard goes on from the button that opened it. */
 	readonly edited: boolean;
+	/** Changes when the goal above was opened or folded, which moves the buttons. */
+	readonly folds: number;
 	readonly onEdit: () => void;
 	/** The button pressed last is gone, and the keyboard's place with it. */
 	readonly onGone: () => void;
@@ -343,7 +360,7 @@ function Actions({
 	const { revision } = swarm;
 	const pressed = useRef<HTMLElement>(null);
 	const stops = swarm.approved || working;
-	const tooSoon = useTooSoon(`${swarm.approved} ${stops}`);
+	const tooSoon = useTooSoon(`${swarm.approved} ${stops} ${folds}`);
 	// Only an approval is of a revision: Stop works however often the agent changes the plan.
 	const unread = useTooSoon(String(revision));
 	const press = (step: Parameters<typeof action.run>[0]) => (event: MouseEvent<HTMLElement>) => {
