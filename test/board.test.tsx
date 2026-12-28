@@ -581,13 +581,18 @@ it("has a low head: two lines of the goal, then the state and both buttons in on
 	const board = document.querySelector<HTMLElement>("[data-swarm-board]")!;
 	const [stop, edit] = [await button(at, "Stop members"), await button(at, "Edit plan")];
 	board.style.boxSizing = "border-box";
-	// 361: the narrowest with one row; Pi's side pane at 400 leaves the board 368.
-	for (const width of [320, 361, 400, 800]) {
+	const words = state.firstChild as globalThis.Text;
+	assert.equal(words.data, "Nobody is working");
+	// 358: what Pi's side pane leaves the board in a window 1280 wide. 348: the narrowest with one row.
+	for (const width of [320, 348, 358, 400, 800]) {
 		board.style.width = `${width}px`;
 		await after(100);
 		assert.equal(box(stop).top, box(edit).top, `${width}`);
 		assert.ok(box(edit).right <= box(board).right, `${width}`);
-		assert.ok(state.scrollWidth <= state.clientWidth, `${width}: the state is cut`);
+		for (const text of ["10 of 16 working", "Nobody is working"]) {
+			words.data = text;
+			assert.ok(state.scrollWidth <= state.clientWidth, `${width}: "${text}" is cut`);
+		}
 		assert.equal(box(state).bottom > box(stop).top, width > 320, `${width}: one row`);
 		assert.ok(box(head).height <= (width === 320 ? 180 : 140), `${width}: ${box(head).height}`);
 		assert.equal(at.screen.queryByRole("button", { name: "Show all" }) !== null, width < 800, `${width}: Show all`);
