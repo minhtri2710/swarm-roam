@@ -7,6 +7,11 @@
 - **Stop members** is also there while a changed plan waits for approval and members still work.
 - **Edit plan** has fields as wide as the page, and says above **Save plan** why a save was refused.
 - The keyboard goes on where it was: into the plan's form, back to **Edit plan**, and to the state after an approval.
+- A double press on **Approve and start** no longer stops the swarm, nor one on **Stop members** approves it: each button
+  has a place of its own, and for 0.8 seconds after the buttons changed they take no press. **Stop members** works
+  however often the agent changes the plan. In **Edit plan**, a double press on **Remove** no longer removes the next
+  member too, or changes a checkbox that slid under it.
+- What the keyboard moves to on the board is no longer hidden under its fixed head.
 - On a touch screen the board's buttons are at least 44 pixels high.
 - New: a member of a plan can have a level (easy, medium, hard) instead of a model. Its model comes from the Utils
   plugin's levels when it starts; without one it runs on the session's model, as before.
