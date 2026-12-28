@@ -305,6 +305,88 @@ it("lets no agent get round a person's decision after two failed commits", async
 	await submit(swarm, "a5", 2, "ann", ["a1", "a2"]);
 });
 
+/** Commit `commit` of change `change` fails or passes its self-check. */
+const checked = (swarm: SwarmId, commit: string, change: number, answer: "pass" | "fail") =>
+	agents(swarm, (work, ctx) =>
+		work.answer(
+			{
+				doing: { change, stage: "Self-check", commit, caller: caller("ann") },
+				answers: [{ item: "narrow", answer, ...(answer === "pass" ? {} : { note: "cut" }) }],
+			},
+			ctx,
+		),
+	);
+const giveUp = (swarm: SwarmId, change: number) => agents(swarm, (work, ctx) => work.giveUp({ change }, ctx));
+
+it("counts failed commits for the swarm: dropping a change after each leads to a person all the same", async () => {
+	const swarm = await working("Dropped");
+	const needs = async (change: number) => (await flowOf(swarm)).changes.find(({ n }) => n === change)!.needs;
+	await submit(swarm, "c1");
+	await checked(swarm, "c1", 1, "fail");
+	await giveUp(swarm, 1);
+	assert.equal(await another(swarm), 2);
+	await assert.rejects(submit(swarm, "c1", 2), /c1 failed stage Self-check in change 1/);
+	await submit(swarm, "c2", 2);
+	await checked(swarm, "c2", 2, "fail");
+	assert.equal(await needs(2), "decision");
+	await assert.rejects(giveUp(swarm, 2), /a person decides on the board/);
+	await assert.rejects(submit(swarm, "c3", 2), /a person decides on the board/);
+	// Another that passes doesn't take the question away.
+	assert.equal(await another(swarm), 3);
+	await submit(swarm, "d1", 3);
+	await checked(swarm, "d1", 3, "pass");
+	await agents(swarm, (work, ctx) =>
+		work.answer(
+			{
+				doing: { change: 3, stage: "Judge", commit: "d1", caller: caller("vera") },
+				answers: [{ item: "one change", answer: "pass" }],
+			},
+			ctx,
+		),
+	);
+	assert.equal(await needs(2), "decision");
+	const { evidence, folder, commits } = (await flowOf(swarm)).changes.find(({ n }) => n === 2)!;
+	const shown = { seen: evidence.at(-1)!.n, folder, pushes: commits.at(-1)!.pushes, commands: [] };
+	await as(boss, swarm, (decide, ctx) =>
+		decide.decideStage({ change: 2, stage: "Self-check", commit: "c2", ...shown, decision: "goOn" }, ctx),
+	);
+	assert.equal(await needs(2), "fix");
+	// What failed in the dropped one may be tried again now, and one failure is no two.
+	await submit(swarm, "c1", 2);
+	await checked(swarm, "c1", 2, "fail");
+	assert.equal(await needs(2), "fix");
+});
+
+it("starts counting again after a commit that passed, and after a person dropped the change", async () => {
+	const swarm = await working("Between");
+	const needs = async (change: number) => (await flowOf(swarm)).changes.find(({ n }) => n === change)!.needs;
+	await submit(swarm, "a1");
+	await checked(swarm, "a1", 1, "fail");
+	await another(swarm);
+	await submit(swarm, "b1", 2);
+	await checked(swarm, "b1", 2, "pass");
+	await agents(swarm, (work, ctx) =>
+		work.answer(
+			{
+				doing: { change: 2, stage: "Judge", commit: "b1", caller: caller("vera") },
+				answers: [{ item: "one change", answer: "pass" }],
+			},
+			ctx,
+		),
+	);
+	await another(swarm);
+	await submit(swarm, "c1", 3);
+	await checked(swarm, "c1", 3, "fail");
+	assert.deepEqual([await needs(1), await needs(3)], ["fix", "fix"]);
+	await submit(swarm, "c2", 3);
+	await checked(swarm, "c2", 3, "fail");
+	assert.deepEqual([await needs(1), await needs(3)], ["decision", "decision"]);
+	await as(boss, swarm, (decide, ctx) => decide.dropChange({ change: 3 }, ctx));
+	assert.equal(await needs(1), "fix");
+	await another(swarm);
+	await submit(swarm, "c2", 4);
+});
+
 it("takes no judge who submitted the same commit in another change", async () => {
 	const swarm = await working("Both");
 	await another(swarm);

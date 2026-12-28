@@ -37,6 +37,8 @@ import {
 	blockers,
 	changeOf,
 	checkStages,
+	failedElsewhere,
+	failedInARow,
 	mayDecide,
 	mayDo,
 	opened,
@@ -80,12 +82,13 @@ const lostOf = ({ begun }: Flow, swarm: string, runs: readonly RunRow[], own?: s
 
 function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs: readonly RunRow[]): FlowView {
 	const { changes } = flow;
+	const inARow = failedInARow(changes, flow.evidence, (change) => stagesOf(workflows, change));
 	const view = (change: Change): ChangeView => {
 		const stages = stagesOf(workflows, change);
 		const evidence = evidenceOf(flow, change.n);
 		const now =
 			change.status === "open"
-				? standing(changes, change, stages, evidence, flow.stopped, lostOf(flow, swarm, runs))
+				? standing(changes, change, stages, evidence, flow.stopped, lostOf(flow, swarm, runs), inARow)
 				: undefined;
 		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
 		return {
@@ -197,35 +200,39 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 	const put = (next: Flow, one: Change) => {
 		next.changes = next.changes.map((other) => (other.n === one.n ? one : other));
 	};
+	const stagesIn = (one: Change) => stagesOf(store.workflows.value, one);
 	const standingOf = (next: Flow, one: Change, own?: string) =>
 		standing(
 			next.changes,
 			one,
-			stagesOf(store.workflows.value, one),
+			stagesIn(one),
 			evidenceOf(next, one.n),
 			next.stopped,
 			lostOf(next, thing, rows.value, own),
+			failedInARow(next.changes, next.evidence, stagesIn),
 		);
 	const add = (next: Flow, one: Omit<Evidence, "n" | "at">) => {
 		next.evidence.push({ ...one, n: (next.evidence.at(-1)?.n ?? 0) + 1, at: Date.now() });
 		const now = changeOf(next.changes, one.change);
 		if (standingOf(next, now) === undefined) put(next, { ...now, status: "done" });
 	};
-	/** Refuses change `n` what failed in another that waits for a person: it would go round their decision. */
-	const notFailed = (next: Flow, n: number, shas: readonly string[]) => {
-		for (const other of next.changes) {
-			if (other.n === n || other.status !== "open" || standingOf(next, other)?.needs !== "decision") continue;
-			const stages = stagesOf(store.workflows.value, other);
-			const failed = evidenceOf(next, other.n).find(
-				({ kind, pass, stage, commit }) =>
-					kind === "result" &&
-					!pass &&
-					shas.includes(commit) &&
-					stages.find(({ name }) => name === stage)?.onFail === "fix",
-			);
-			if (failed !== undefined)
+	/** Refuses change `n` a commit that failed in another, and one built on what a person has yet to decide on. */
+	const notFailed = (next: Flow, n: number, sha: string, contains: readonly string[] = []) => {
+		for (const one of [sha, ...contains]) {
+			const failed = failedElsewhere(next.changes, next.evidence, stagesIn, n, one);
+			if (failed === undefined) continue;
+			const other = next.changes.find((change) => change.n === failed.change)!;
+			const [commit, waits] = [
+				failed.commit.slice(0, 7),
+				other.status === "open" && standingOf(next, other)?.needs === "decision",
+			];
+			if (waits)
 				throw new Error(
-					`This is, or is built on, commit ${failed.commit.slice(0, 7)}, which failed in change ${other.n}, which waits for a person to decide`,
+					`This is, or is built on, commit ${commit}, which failed in change ${other.n}, which waits for a person to decide`,
+				);
+			if (one === sha)
+				throw new Error(
+					`Commit ${commit} failed stage ${failed.stage} in change ${other.n}: it needs a mended one`,
 				);
 		}
 	};
@@ -233,7 +240,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 	const allowed = (next: Flow, { change: n, stage, commit, caller }: Doing, run?: string) => {
 		running();
 		const one = changeOf(next.changes, n);
-		notFailed(next, n, [commit]);
+		notFailed(next, n, commit);
 		const verifier = swarm().members.some(({ name, verifier }) => name === caller.name && verifier);
 		return mayDo(one, standingOf(next, one, run), stage, commit, { ...caller, verifier }, next.changes);
 	};
@@ -303,7 +310,12 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			},
 			dropChange: async ({ change: n }: { change: number }, ctx: Call) => {
 				await mayDecideHere(ctx);
-				await telling((next) => drop(next, n), ctx);
+				await telling((next) => {
+					// Dropped instead of going on: that decides on the failed commits too.
+					if (standingOf(next, changeOf(next.changes, n))?.needs === "decision")
+						put(next, { ...changeOf(next.changes, n), settled: next.evidence.at(-1)!.n });
+					return drop(next, n);
+				}, ctx);
 				return null;
 			},
 			decideWorkflow: async (args: { name: string; version: number; accept: boolean }, ctx: Call) => {
@@ -356,7 +368,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				await change((next) => {
 					unfinished();
 					const one = changeOf(next.changes, n);
-					notFailed(next, n, [commit.sha, ...contains]);
+					notFailed(next, n, commit.sha, contains);
 					put(next, submitted(one, { ...commit, at: Date.now() }, standingOf(next, one)));
 				}, ctx);
 				return null;
@@ -366,7 +378,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					if (standingOf(next, changeOf(next.changes, n))?.needs === "decision")
 						throw invalid(
 							"args",
-							`Two commits of change ${n} failed: a person decides on the board whether it goes on`,
+							`Two commits failed: a person decides on the board whether change ${n} goes on`,
 						);
 					return drop(next, n);
 				}, ctx);

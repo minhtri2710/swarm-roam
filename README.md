@@ -58,8 +58,11 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   counts only for the commit, the repository, the push address and the commands it showed.
 - A stage is for the maker, a judge, the coordinator or anyone. The judge is a verifier of the plan who submitted no
   commit of the change, nor the same commit in another one. Agents can neither approve a stage nor accept a workflow.
-- After two failed commits a person has to say go on, then two more are allowed. Until then no agent can drop the change,
-  and no other change takes a commit that failed there, or one built on it. A rewritten commit is another one to git, so
+- After two failed commits in a row a person has to say go on, or drop the change; then two more are allowed. They count
+  for the whole swarm, in whatever change they were, also a dropped one, until a commit passed every stage that asks for
+  a new commit after a fail. Another change may still try a commit of its own meanwhile, once. Until the person's word
+  no agent can drop the change, and no other change takes a commit built on the failed one. No other change takes a
+  failed commit itself without that word. A rewritten commit is another one to git, so
   that way round stays open.
 - Commands run in a repository made for that one stage, each with the stage's time limit. It has the commit with its
   history, a copy of `node_modules`, and as `origin` the address a push goes to. The hooks, settings, other branches and

@@ -128,8 +128,59 @@ export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage):
 export const sameTarget = (a: Target, b: Target) =>
 	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
 
+type StagesOf = (change: Change) => readonly Stage[];
+const mustFix = (stages: readonly Stage[], name: string) =>
+	stages.find((stage) => stage.name === name)?.onFail === "fix";
+
+/** The evidence up to which a person decided on failed commits, by change: they said go on, or dropped it instead. */
+const decided = (changes: readonly Change[], evidence: readonly Evidence[]) => [
+	...evidence.filter(({ kind }) => kind === "goOn"),
+	...changes.flatMap(({ n, settled }) => (settled === undefined ? [] : [{ change: n, n: settled }])),
+];
+
+/**
+ * How many commits of the swarm failed in a row, in whatever change, since a person decided on it or one passed every stage
+ * that asks for a new commit. After two only a person's word counts.
+ */
+export function failedInARow(changes: readonly Change[], evidence: readonly Evidence[], stagesOf: StagesOf): number {
+	const since = Math.max(0, ...decided(changes, evidence).map(({ n }) => n));
+	const failed = new Set<string>();
+	for (const { change: n, commit, stage, kind, pass, n: at } of evidence) {
+		if (at <= since || kind !== "result") continue;
+		const stages = stagesOf(changes.find((change) => change.n === n)!);
+		if (!mustFix(stages, stage)) continue;
+		if (!pass) failed.add(commit);
+		else if (failed.size < 2) {
+			const passed = evidence.filter(
+				(one) => one.change === n && one.commit === commit && one.kind === "result" && one.pass && one.n <= at,
+			);
+			const all = stages.filter(({ onFail }) => onFail === "fix");
+			if (all.every(({ name }) => passed.some((one) => one.stage === name))) failed.clear();
+		}
+	}
+	return failed.size;
+}
+
+/** Where commit `sha` failed in another change than `n`, unless a person decided on it since. */
+export const failedElsewhere = (
+	changes: readonly Change[],
+	evidence: readonly Evidence[],
+	stagesOf: StagesOf,
+	n: number,
+	sha: string,
+): Evidence | undefined =>
+	evidence.find((one) => {
+		if (one.change === n || one.commit !== sha || one.kind !== "result" || one.pass) return false;
+		const other = changes.find((change) => change.n === one.change)!;
+		// Nobody can say go on in a closed one: a word on another counts for it.
+		const heard = decided(changes, evidence).some(
+			(word) => word.n >= one.n && (word.change === other.n || !isOpen(other)),
+		);
+		return !heard && mustFix(stagesOf(other), one.stage);
+	});
+
 /** Where open change `change` stands; undefined: every stage passed. Approvals up to evidence `stopped`
- * don't count. `lost`: runs that began and are gone without a result. */
+ * don't count. `lost`: runs that began and are gone without a result. `inARow`: the swarm's `failedInARow`. */
 export function standing(
 	changes: readonly Change[],
 	change: Change,
@@ -137,6 +188,7 @@ export function standing(
 	evidence: readonly Evidence[],
 	stopped = 0,
 	lost: Flow["begun"] = [],
+	inARow = 0,
 ): Standing | undefined {
 	const commit = change.commits.at(-1)?.sha;
 	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit", mayHaveRun: false };
@@ -147,14 +199,13 @@ export function standing(
 	const here = of(stage.name);
 	const cut = lost.find((one) => one.change === change.n && one.commit === commit && one.stage === stage.name);
 	const since = Math.max(stopped, cut?.n ?? 0);
-	const fixes = (one: Evidence) =>
-		one.kind === "result" && !one.pass && stages.find(({ name }) => name === one.stage)?.onFail === "fix";
+	const fixes = (one: Evidence) => one.kind === "result" && !one.pass && mustFix(stages, one.stage);
 	const needs = (): Need => {
 		if (here.some(({ kind }) => kind === "sentBack")) return "fix";
 		if (here.some(fixes)) {
 			const last = Math.max(0, ...evidence.filter(({ kind }) => kind === "goOn").map(({ n }) => n));
 			const failed = new Set(evidence.filter((one) => one.n > last && fixes(one)).map((one) => one.commit));
-			return failed.size < 2 ? "fix" : "decision";
+			return failed.size < 2 && inARow < 2 ? "fix" : "decision";
 		}
 		if (stage.waits && blockers(changes, change).length > 0) return "changes";
 		const approves = ({ n, kind, target }: Evidence) =>
@@ -174,7 +225,7 @@ export function submitted(change: Change, commit: Commit, now: Standing | undefi
 			`Commit ${short(commit.sha)} was submitted before, and its old approvals would count again: make a new commit, an empty one will do`,
 		);
 	if (now?.needs === "decision")
-		throw new Error(`Two commits of change ${change.n} failed: a person decides on the board whether it goes on`);
+		throw new Error(`Two commits failed: a person decides on the board whether change ${change.n} goes on`);
 	return { ...change, commits: [...change.commits, commit] };
 }
 

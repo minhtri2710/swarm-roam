@@ -192,6 +192,8 @@ const CHANGE = {
 	after: arr(int()),
 	commits: arr(Commit),
 	status: oneOf("open", "done", "dropped"),
+	/** A person dropped it instead of letting it go on: the last evidence then. */
+	settled: opt(int()),
 };
 export const Change = obj(CHANGE);
 export type Change = Static<typeof Change>;
