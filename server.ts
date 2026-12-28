@@ -27,6 +27,7 @@ import {
 	serveRequestTypes,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	COORDINATOR,
@@ -43,6 +44,7 @@ import {
 import { messages } from "./messages.ts";
 import { swarmPlugin } from "./plugin.ts";
 import { FlowValue, flowOf } from "./src/flow.ts";
+import { clearKilled, Folders, serveFolders } from "./src/folders.ts";
 import { EMPTY, revise, reviseAuto, unfinished } from "./src/plan.ts";
 import { checkText, migrated, named, post } from "./src/posts.ts";
 import { approvedText, stoppedText, workflowText } from "./src/prompts.ts";
@@ -216,6 +218,12 @@ export default defineFacet((host, facet) => {
 	serveUnstopped(host);
 	serveWorkflows(host);
 	serveRuns(host);
+	serveFolders(host);
+	contribute(host, swarmPlugin.id("clear-killed"), (self) => {
+		const runtime = self.registry(ServerRuntime);
+		const keep = self.registry(MachineConnections);
+		self.onLive((live) => runtime.value.host.root((root) => clearKilled(root, () => keep.value, live), live));
+	});
 	contribute(host, swarmPlugin.id("tell-left"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		self.onLive(async (live) => {
@@ -321,8 +329,17 @@ export default defineFacet((host, facet) => {
 				tell: (id, text) => tell(id, text, BACKGROUND_CONTEXT),
 			});
 
+			const folders = self.get(Folders, {});
 			return {
 				...flow.members,
+				holds: async (folder, ctx) => {
+					await folders.put({ swarm: thing, workspace, folder }, ctx);
+					return null;
+				},
+				letsGo: async ({ id }, ctx) => {
+					if (folders.folders.value[id]?.swarm === thing) await folders.drop({ id }, ctx);
+					return null;
+				},
 				swarm: () => state.value,
 				approve: async ({ revision }, ctx) => {
 					await livesHere(ctx);

@@ -364,6 +364,16 @@ export const SwarmKindV4 = SwarmKindV3.evolve(
 	{ input: Plan },
 );
 
+/** A stage's folder on `machine`. `id` stands in a file in it; `host`: of the process. */
+export const StageFolder = obj({
+	id: str({ min: 1, max: 64 }),
+	machine: str(),
+	path: FOLDER,
+	pid: int({ min: 2 }),
+	host: str(),
+});
+export type StageFolder = Static<typeof StageFolder>;
+
 const Doing = obj({ ...DOING, caller: obj({ name: By, conversation: ConversationKey }) });
 export type Doing = Static<typeof Doing>;
 const After = arr(int(), { max: 50 });
@@ -414,6 +424,10 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				mayLook: method(obj({ doing: Doing, settings: GitSettings })),
 				/** A new look, for a stage that may have run. */
 				looked: method(obj({ doing: Doing, arrived: Arrived })),
+				/** Before a stage's folder is made: the server clears it should process `pid`, which makes it, be killed. */
+				holds: method(StageFolder),
+				/** That folder is gone. */
+				letsGo: method(obj({ id: str() })),
 				/** That run ended without one; `began`: false where none of its commands can have started. */
 				cut: method(obj({ run: RunId, began: bool() })),
 			},
@@ -445,6 +459,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				"ran",
 				"mayLook",
 				"looked",
+				"holds",
+				"letsGo",
 				"cut",
 			],
 		}),

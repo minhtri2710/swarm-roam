@@ -4,6 +4,7 @@ import { hook, section, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/
 import {
 	againAll,
 	againWhen,
+	SessionHarness,
 	SessionSettings,
 	thingHarness,
 	thingTools,
@@ -19,6 +20,7 @@ export default defineFacet((host) => {
 		const settings = self.registry(SessionSettings);
 		const cards = new PlanCards(self);
 		const runtime = self.registry(WorkerRuntime);
+		const harness = self.registry(SessionHarness);
 		let auto = () => false;
 		let waiting: () => readonly string[] = () => [];
 		thingHarness(self, SettingsKind, (things) => {
@@ -40,6 +42,8 @@ export default defineFacet((host) => {
 					settings,
 					{ auto: () => auto(), waiting: () => waiting(), cards },
 					() => runtime.value.session,
+					async (api, context) =>
+						(await harness.value?.location(conversationKey(api.conversationId), context))?.machine,
 				),
 		});
 		thingHarness(self, SwarmKind, (things) => {

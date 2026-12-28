@@ -1,0 +1,159 @@
+// The folders stages run in now, each with a copy of the person's git settings, which can hold a password. A worker names
+// one here before it makes it and takes it back once it is gone; of a killed worker, the server clears it.
+import { hostname } from "node:os";
+import {
+	type Context,
+	type Ctx,
+	type FacetHost,
+	map,
+	method,
+	obj,
+	type PiRoamPrincipal,
+	reportError,
+	type Static,
+	sleep,
+	str,
+	type ThingId,
+	until,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { type ExecutionEnv, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { type MachineKeep, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
+import { StageFolder } from "../contract.ts";
+import { swarmPlugin } from "../plugin.ts";
+import { ownerOf, STAGE, shortId } from "./git.ts";
+import { settingsOf } from "./shell.ts";
+
+const Held = obj({ swarm: str(), workspace: WorkspaceId, folder: StageFolder });
+type Held = Static<typeof Held>;
+
+const Stored = swarmPlugin.document("stage-folders", {
+	version: 1,
+	schema: obj({ folders: map(Held) }),
+	persist: true,
+	checkpointWhen: () => true,
+	initial: () => ({ folders: {} }),
+});
+
+export const Folders = swarmPlugin.local("stage-folders-store", {
+	version: 1,
+	params: {},
+	members: {
+		folders: map(Held),
+		put: method(Held),
+		drop: method(obj({ id: str() })),
+	},
+});
+
+export function serveFolders(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(Folders, (_params, self) => {
+		const stored = self.document(Stored);
+		return {
+			folders: self.derive([stored], ([{ folders }]) => folders),
+			put: async (held, ctx) => {
+				await stored.change((draft) => {
+					draft.folders[held.folder.id] = held;
+				}, ctx);
+				return null;
+			},
+			drop: async ({ id }, ctx) => {
+				await stored.change((draft) => {
+					delete draft.folders[id];
+				}, ctx);
+				return null;
+			},
+		};
+	});
+}
+
+const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+
+/**
+ * Removes the folder a stage of swarm `swarm` left, its settings first. Refuses any that isn't provably that one: right in
+ * the swarm's own folder, reached through no link, with its id inside. One that is gone is fine.
+ */
+export async function clearLeft(env: ExecutionEnv, swarm: string, { id, path }: StageFolder, context: Context) {
+	const kindOf = async (at: string) => {
+		const found = await env.fileInfo(at, context);
+		if (found.ok) return found.value.kind;
+		if (found.error.code === "not_found") return undefined;
+		throw found.error;
+	};
+	const remove = async (at: string, recursive = false) => {
+		const removed = await env.remove(at, { recursive, force: true }, context);
+		if (!removed.ok) throw removed.error;
+	};
+	const leave = (why: string) =>
+		new Error(`${path} stays, with a copy of git settings that may hold a password: ${why}`);
+	const parent = path.slice(0, path.lastIndexOf("/"));
+	if (!parent.endsWith(`/.pi/worktrees/swarm-${shortId(swarm)}`) || !new RegExp(`/${STAGE}${UUID}$`).test(path))
+		throw leave("it is no stage's folder of this swarm");
+	const kind = await kindOf(path);
+	if (kind === undefined) return;
+	const real = await env.canonicalPath(parent, context);
+	if (!real.ok) throw real.error;
+	const gitDir = `${path}/.git`;
+	if (real.value !== parent || kind !== "directory" || (await kindOf(gitDir)) !== "directory")
+		throw leave("a link, or no folder, is in its place");
+	const owner =
+		(await kindOf(ownerOf(gitDir))) === "file" ? await env.readTextFile(ownerOf(gitDir), context) : undefined;
+	if (owner?.ok !== true || owner.value !== id) throw leave("nothing in it says that this stage made it");
+	await remove(settingsOf(gitDir));
+	await remove(path, true);
+}
+
+/** Whether process `pid` is there. One that took its number counts too: the folder stays then. */
+function runs(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code !== "ESRCH";
+	}
+}
+
+/** What a killed worker left running ends within a second or two, by `WATCHER`. */
+const LOOK_MS = 3_000;
+
+/** Clears what killed workers left, also those of a server before this one, as long as `live` goes on. */
+export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => MachineKeep, live: Context): Promise<void> {
+	const { folders, drop } = await root.get(Folders, {});
+	const things = await root.get(Things, {});
+	const here = await root.get(OneThing, { kind: ThisDevice.name });
+	const known = new Set<string>();
+	/** Gone at the last look, and failed: the next stage has them tried again. */
+	const [gone, failed] = [new Set<string>(), new Set<string>()];
+	const clear = async ({ swarm, workspace, folder }: Held) => {
+		const machine = folder.machine as ThingId;
+		// Elsewhere another Pi may have the same record, from a copy of this one's data.
+		if (folder.host !== hostname() && machine !== (await until(here.thing, (id) => id !== "", live)))
+			throw new Error(`${folder.path} stays: ${folder.host} made it, where its stage may still run`);
+		const reach = (at: WorkspaceId) => reachMachine(things, keep(), at, machine, live);
+		const host = (await reach(workspace)) ?? (await reach(await things.pi({}, live)));
+		if (host === undefined) throw new Error(`${folder.path} stays: its machine can't be reached`);
+		await clearLeft(host.env, swarm, folder, live);
+	};
+	for (;;) {
+		await until(folders, (all) => Object.keys(all).length > 0, live);
+		const all = Object.entries(folders.value);
+		if (all.some(([id]) => !known.has(id))) failed.clear();
+		for (const [id, held] of all) {
+			known.add(id);
+			if (failed.has(id) || runs(held.folder.pid)) continue;
+			if (!gone.has(id)) {
+				gone.add(id);
+				continue;
+			}
+			try {
+				await clear(held);
+				await drop({ id }, root);
+			} catch (error) {
+				live.abortSignal?.throwIfAborted();
+				failed.add(id);
+				reportError("swarm: clearing the folder of a stage whose worker was killed", error, live);
+			}
+		}
+		await sleep(LOOK_MS, live);
+	}
+}

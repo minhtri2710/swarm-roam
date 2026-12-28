@@ -1,4 +1,5 @@
 // The tools for changes and their workflow, and how a stage's commands wait for their turn.
+import { hostname } from "node:os";
 import {
 	arr,
 	BACKGROUND_CONTEXT,
@@ -114,7 +115,21 @@ const inLine = <T>(place: Place, act: (run: string, context: Context) => Promise
 		}
 	}, context);
 
-export function stageTools(session: () => SessionId, callerOf: (api: ToolExecutionApi) => string) {
+export function stageTools(
+	session: () => SessionId,
+	callerOf: (api: ToolExecutionApi) => string,
+	machineOf: (api: ToolExecutionApi, context: Context) => Promise<string | undefined>,
+) {
+	/** Names a stage's folder to the server, which clears it should this worker be killed. */
+	const holding =
+		(api: ToolExecutionApi, swarm: SwarmId, context: Context) => async (folder: { id: string; path: string }) => {
+			const machine = await machineOf(api, context);
+			if (machine === undefined) throw invalid("args", "You work on no machine, so no stage can run");
+			const held = { ...folder, machine, pid: process.pid, host: hostname() };
+			await work(swarm, context, (to, ctx) => to.holds(held, ctx));
+			// Not told, the server finds it gone once this worker ended.
+			return () => work(swarm, context, (to, ctx) => to.letsGo({ id: folder.id }, ctx)).catch(() => {});
+		};
 	const envOf = ({ env }: ToolExecutionApi) => {
 		if (env === undefined) throw invalid("args", "You work in no folder, so you can't reach a git repository");
 		return env;
@@ -292,7 +307,10 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 							await work(swarm, context, (to, ctx) => to.mayLook({ doing, settings }, ctx));
 							arrived = await repo.arrived(gitDir, commit, branch);
 						};
-						await repo.check(shortId(swarm), commit, [], none, true, look);
+						await repo.check(shortId(swarm), commit, [], none, {
+							after: look,
+							holds: holding(api, swarm, context),
+						});
 						await work(swarm, context, (to, ctx) => to.looked({ doing, arrived }, ctx));
 						throw missed(arrived);
 					}
@@ -325,15 +343,17 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 										throw error;
 									});
 								},
-								true,
-								async (gitDir) => {
-									if (branch === undefined) return;
-									// The last command may have changed them.
-									const found = [await repo.pushes(commit, gitDir), await repo.settingsOf(commit, gitDir)];
-									const same = JSON.stringify(found) === JSON.stringify([pushes, settings]);
-									arrived = same
-										? await repo.arrived(gitDir, commit, branch)
-										: pushes.map(() => "unknown" as const);
+								{
+									holds: holding(api, swarm, context),
+									after: async (gitDir) => {
+										if (branch === undefined) return;
+										// The last command may have changed them.
+										const found = [await repo.pushes(commit, gitDir), await repo.settingsOf(commit, gitDir)];
+										const same = JSON.stringify(found) === JSON.stringify([pushes, settings]);
+										arrived = same
+											? await repo.arrived(gitDir, commit, branch)
+											: pushes.map(() => "unknown" as const);
+									},
 								},
 							);
 							const passed = { command: commands.join("\n"), exitCode: 0, output: "" };

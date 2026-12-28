@@ -9,6 +9,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -394,7 +395,7 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 				git(dir, "config", `url.${other}.pushInsteadOf`, remote);
 				return shell(command, at);
 			},
-			true,
+			{},
 		);
 	writeFileSync(ran, "");
 	process.env.GIT_CONFIG_GLOBAL = global;
@@ -415,8 +416,14 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 	const folder = join(dir, ".pi/worktrees/swarm-s1");
 	assert.deepEqual(readdirSync(folder), []);
 	mkdirSync(join(folder, "_stage-left/.git"), { recursive: true });
+	// A link in the place of one: nothing behind it is touched.
+	const away = temp("swarm away ");
+	mkdirSync(join(away, ".git"));
+	writeFileSync(join(away, ".git/swarm-settings"), "theirs");
+	symlinkSync(away, join(folder, "_stage-link"));
 	await repo.dropChecks("s1");
-	assert.deepEqual(readdirSync(folder), []);
+	assert.deepEqual(readdirSync(folder), ["_stage-link"]);
+	assert.equal(readFileSync(join(away, ".git/swarm-settings"), "utf8"), "theirs");
 });
 
 it("gives a stage a copy of the settings it signs in with, and no others", async () => {
@@ -455,7 +462,7 @@ it("gives a stage a copy of the settings it signs in with, and no others", async
 				'ls -l "$GIT_CONFIG_GLOBAL" | cut -c1-10',
 			],
 			agentShell(api, context, { stage: true }),
-			true,
+			{},
 		);
 		assert.deepEqual(
 			[failed, ...outputs],

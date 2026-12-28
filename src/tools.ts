@@ -89,6 +89,7 @@ export function swarmTools(
 	settings: Settings,
 	approval: Approval,
 	session: () => SessionId,
+	machineOf: Parameters<typeof stageTools>[2],
 ) {
 	/** The session's subagents by name, those not archived. */
 	const subagents = () => {
@@ -456,6 +457,6 @@ export function swarmTools(
 					return answered({ removed: [...paths, ...branches], kept });
 				}),
 		}),
-		...stageTools(session, callerOf),
+		...stageTools(session, callerOf, machineOf),
 	];
 }

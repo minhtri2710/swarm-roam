@@ -45,7 +45,17 @@ async function run(
 const MAKING = "swarm start ";
 
 /** Begins the name of a stage's repository, in the swarm's folder of worktrees. */
-const STAGE = "_stage-";
+export const STAGE = "_stage-";
+/** Has the id its stage's folder was named to the server with. */
+export const ownerOf = (gitDir: string) => `${gitDir}/swarm-owner`;
+
+/** A stage's run in a repository of its own. */
+export type StageRun = {
+	/** Before its folder is made; what it answers is called once that is gone. */
+	readonly holds?: (folder: { id: string; path: string }) => Promise<() => Promise<unknown>>;
+	/** Once all commands passed, while the folder is there. */
+	readonly after?: (gitDir: string) => Promise<void>;
+};
 
 /** The check worktrees and stages' repositories in use now, by this worker. */
 const checking = new Set<string>();
@@ -446,24 +456,22 @@ export class Repo {
 	/**
 	 * Runs `commands` with `shell` at commit `sha` in a clean worktree removed after them, up to the first that fails. The top
 	 * `node_modules` is copied in, so checks need no install. A command that changes the checkout fails the check, as
-	 * the next one would test something else. `stage`: in a repository of its own instead of a worktree. `after`: once all passed, while that is there.
+	 * the next one would test something else. `stage`: in a repository of its own instead of a worktree.
 	 */
-	async check(
-		swarm: string,
-		sha: string,
-		commands: readonly string[],
-		shell: Shell,
-		stage = false,
-		after?: (gitDir: string) => Promise<void>,
-	) {
-		const name = `${stage ? STAGE : "_check-"}${uuidv7()}`;
-		const path = `${await this.folder(swarm)}/${name}`;
+	async check(swarm: string, sha: string, commands: readonly string[], shell: Shell, stage?: StageRun) {
+		const id = uuidv7();
+		const name = `${stage ? STAGE : "_check-"}${id}`;
+		const folder = await this.folder(swarm);
+		const real = await this.env.canonicalPath(folder, this.context);
+		if (!real.ok) throw real.error;
+		const path = `${stage ? real.value : folder}/${name}`;
 		const gitDir = `${path}/.git`;
 		const git = (...args: string[]) =>
 			stage ? this.frozen(path, settingsOf(gitDir), args, { raw: true }) : this.git(path, ...args);
+		const gone = await stage?.holds?.({ id, path });
 		checking.add(name);
 		try {
-			if (stage) await this.clean(path, sha);
+			if (stage) await this.clean(path, sha, id);
 			else await this.git(this.main, "worktree", "add", "--detach", path, sha);
 			for (const from of commands.length === 0 ? [] : new Set([this.top, this.main])) {
 				if (!(await this.exists(`${from}/node_modules`)) || (await this.exists(`${path}/node_modules`))) continue;
@@ -484,11 +492,12 @@ export class Repo {
 				if (changed !== "" || (await git("rev-parse", "HEAD")) !== sha)
 					return { ...failed, output: `The command changed the checkout, which a check must not:\n${changed}` };
 			}
-			await after?.(gitDir);
+			await stage?.after?.(gitDir);
 			return undefined;
 		} finally {
 			checking.delete(name);
 			await (stage ? this.lasting().removeClean(path) : this.lasting().drop(path));
+			await gone?.();
 		}
 	}
 
@@ -497,11 +506,13 @@ export class Repo {
 	 * takes over, and the hooks, settings and replacements here don't reach it. Its origin is where a push goes now, and of
 	 * the person's settings it has a copy, taken first: what changes in them later changes nothing here.
 	 */
-	private async clean(path: string, sha: string): Promise<void> {
+	private async clean(path: string, sha: string, id: string): Promise<void> {
 		const format = sha.length === 64 ? "sha256" : "sha1";
 		const settings = settingsOf(`${path}/.git`);
 		const git = (...args: string[]) => this.frozen(path, settings, args);
 		await this.frozen(this.main, "/dev/null", ["init", "-q", "--template=", `--object-format=${format}`, path]);
+		const owned = await this.env.writeFile(ownerOf(`${path}/.git`), id, this.context);
+		if (!owned.ok) throw owned.error;
 		// Empty first: a setting can be a password, which nobody else on the machine may read.
 		for (const text of ["", (await this.settings()).map(setting).join("")]) {
 			const wrote = await this.env.writeFile(settings, text, this.context);
@@ -547,16 +558,19 @@ export class Repo {
 	}
 
 	private async removeClean(path: string): Promise<void> {
-		const removed = await this.env.remove(path, { recursive: true, force: true }, this.context);
-		if (!removed.ok) throw removed.error;
+		// The settings first: the rest can take long.
+		for (const one of [settingsOf(`${path}/.git`), path]) {
+			const removed = await this.env.remove(one, { recursive: true, force: true }, this.context);
+			if (!removed.ok && removed.error.code !== "not_directory") throw removed.error;
+		}
 	}
 
 	/** Removes check worktrees, and repositories of stages, a restart left behind. */
 	async dropChecks(swarm: string): Promise<void> {
 		const listed = await this.env.listDir(await this.folder(swarm), this.context);
 		if (!listed.ok) throw listed.error;
-		for (const { name, path } of listed.value) {
-			if (checking.has(name)) continue;
+		for (const { name, path, kind } of listed.value) {
+			if (checking.has(name) || kind !== "directory") continue;
 			if (name.startsWith("_check-")) await this.drop(path);
 			else if (name.startsWith(STAGE)) await this.removeClean(path);
 		}

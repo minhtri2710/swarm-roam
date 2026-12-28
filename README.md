@@ -69,8 +69,10 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   replaced objects of your repository are not in it.
 - Of your own git settings a stage gets a copy, taken before the push address is compared with the one you approved, and
   only of those for signing in, reaching the remote and your name (`credential`, `url`, `http`, `ssh`, `user` and the
-  like). Changing yours while a command runs changes nothing. The copy lies in the stage's repository, readable only by
-  you, and goes with it. A sign-in that only the repository's own settings name is not in it: a push that fails
+  like). Changing yours while a command runs changes nothing. If they
+  changed since your approval, nothing runs: the change names the settings by their keys, and you approve again. The copy
+  lies in the stage's repository, readable only by you, and goes with it. Of a killed worker or server Swarm clears it
+  within seconds, or once it starts again; a folder it can't prove to be its own stays, and the server's log says so. A sign-in that only the repository's own settings name is not in it: a push that fails
   then says so. Set it in your global settings.
 - Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files
   that need a git filter, as Git LFS does, runs no commands and says so. Folders of submodules are empty, which the result
@@ -82,8 +84,9 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - What a command leaves running in the background ends with it. Only a process that made a session of its own (`setsid`)
   can live on.
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
-  may have run, and only your approval lets it run again: Swarm never repeats a push by itself. That holds for the same
-  commit in another change too, and only a person drops such a change.
+  may have run, and only your approval lets it run again: Swarm never repeats a push by itself. That holds in another change too,
+  whatever its folder, sign-in, workflow or stage's name: for a push of the same commit to the same address, and for the
+  same commands or stage in the same repository. Only a person drops such a change.
 - What is kept of a command and its output, in stages and in checks, has secrets of well-known shapes blanked (tokens,
   keys, passwords in addresses). Others get through, and everyone who may read the swarm sees them. The agent's own
   conversation shows the output as its `bash` tool gives it.
