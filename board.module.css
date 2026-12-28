@@ -129,9 +129,25 @@
 	margin-block-start: var(--semantic-dimension-space-gap-small);
 }
 
+.change > .actions {
+	position: relative;
+	margin-block-end: var(--semantic-dimension-space-gap-small);
+}
+
 /* Without buttons it takes no room. */
-.change > .actions:empty {
+.change > .actions:not(:has(button)) {
 	display: none;
+}
+
+/* In the room below the buttons, so that it moves nothing. */
+.said {
+	position: absolute;
+	inset-block-start: 100%;
+	inset-inline-start: 0;
+	color: var(--semantic-color-text-secondary);
+	font-size: 0.75rem;
+	line-height: 1rem;
+	white-space: nowrap;
 }
 
 .asked {

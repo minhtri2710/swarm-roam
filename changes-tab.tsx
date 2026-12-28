@@ -1,7 +1,7 @@
 // The board's tab of changes: what a person decides first, then where each change stands on its way.
 import { Button, ControlAndLabel, Text, TextArea } from "@earendil-works/elanor-react";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./board.module.css";
 import type { Decide } from "./board.tsx";
 import type { ChangeView, Evidence, FlowView, Stage, Target, Workflow } from "./contract.ts";
@@ -20,39 +20,93 @@ export const waitingIn = (flow: FlowView) => flow.changes.filter(needsPerson).le
 
 const CALM_MS = 800;
 
+/** How often the buttons are looked at for a move, and how long the page says that it took no press. */
+const LOOK_MS = 100;
+const SAID_MS = 3_000;
+
+/** Where `row` is on the screen, and in all it scrolls with. */
+function placeOf(row: HTMLElement) {
+	const { left, top } = row.getBoundingClientRect();
+	let [x, y] = [left, top];
+	for (let up = row.parentElement; up !== null; up = up.parentElement) {
+		x += up.scrollLeft;
+		y += up.scrollTop;
+	}
+	return { screen: [left, top], page: [x, y] } as const;
+}
+const apart = (a: readonly number[], b: readonly number[]) => a.some((one, i) => Math.abs(one - b[i]!) >= 1);
+
 /**
- * For the buttons in `place`: whether a press comes too soon after `offer` changed, or after the buttons moved, so that it
- * was meant for something else. It measures the row, since a press makes the button itself larger for a moment.
+ * For the buttons in `place`: whether a press was meant for something else, since `offer` changed or the buttons moved less
+ * than `CALM_MS` before it began, or while it was held. It measures the row, since a press makes the button itself larger
+ * for a moment. `said`: the line that says so.
  */
 function useSteady(offer: string) {
+	const { t } = useMessages(messages);
 	const place = useRef<HTMLDivElement>(null);
-	const at = useRef("");
+	const last = useRef<ReturnType<typeof placeOf>>(undefined);
 	const moved = useRef(0);
 	const offered = useRef(0);
-	const note = () => {
-		const row = place.current!.getBoundingClientRect();
-		const board = place.current!.closest("[data-swarm-board]")!.getBoundingClientRect();
-		// Down the page from the board's top: a person's own scrolling is no move.
-		const now = `${Math.round(row.left)} ${Math.round(row.top - board.top)}`;
-		if (now !== at.current) moved.current = performance.now();
-		at.current = now;
+	const began = useRef<{ readonly at: number; readonly button: Element | null; readonly key: boolean }>(undefined);
+	const [refused, setRefused] = useState(0);
+	const look = () => {
+		const now = placeOf(place.current!);
+		const before = last.current;
+		// A person's scrolling moves them on the screen only, a list that grows above an anchored one in the page only.
+		if (before === undefined || (apart(now.screen, before.screen) && apart(now.page, before.page)))
+			moved.current = performance.now();
+		last.current = now;
 	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the time of each change of the offer
 	useLayoutEffect(() => {
 		offered.current = performance.now();
 	}, [offer]);
-	useLayoutEffect(note);
+	useLayoutEffect(look);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: it reads only what stays
-	useLayoutEffect(() => {
-		const observer = new ResizeObserver(note);
-		observer.observe(place.current!.closest("[data-swarm-board]")!);
-		return () => observer.disconnect();
+	useEffect(() => {
+		const timer = setInterval(look, LOOK_MS);
+		const begins = (event: Event) => {
+			const key = event.type === "keydown";
+			if (key && (event as KeyboardEvent).repeat) return;
+			look();
+			const button = (event.target as Element).closest("button");
+			began.current = { at: event.timeStamp, button, key };
+		};
+		const ends = (event: Event) => {
+			const { button } = began.current ?? {};
+			if (event.type === "pointercancel" || !button?.contains(event.target as Node)) began.current = undefined;
+		};
+		const heard = [
+			["pointerdown", begins],
+			["keydown", begins],
+			["pointerup", ends],
+			["pointercancel", ends],
+		] as const;
+		for (const [name, act] of heard) document.addEventListener(name, act, true);
+		return () => {
+			clearInterval(timer);
+			for (const [name, act] of heard) document.removeEventListener(name, act, true);
+		};
 	}, []);
-	const tooSoon = ({ timeStamp, detail }: MouseEvent) =>
-		timeStamp - offered.current < CALM_MS ||
-		// The keyboard's press has no place.
-		(detail !== 0 && timeStamp - moved.current < CALM_MS);
-	return { place, tooSoon };
+	useEffect(() => {
+		if (refused === 0) return;
+		const timer = setTimeout(() => setRefused(0), SAID_MS);
+		return () => clearTimeout(timer);
+	}, [refused]);
+	const tooSoon = ({ timeStamp, detail, currentTarget }: MouseEvent) => {
+		look();
+		const start = began.current;
+		began.current = undefined;
+		// A screen reader's or a voice's click comes without a beginning.
+		const own = start?.button === currentTarget && (start.key || detail !== 0) ? start : undefined;
+		// The keyboard's press has no place, and neither has theirs.
+		const since = detail === 0 ? offered.current : Math.max(offered.current, moved.current);
+		const soon = (own?.at ?? timeStamp) - since < CALM_MS;
+		setRefused(soon ? timeStamp : 0);
+		return soon;
+	};
+	const said = <output className={styles.said}>{refused === 0 ? "" : t("pressedTooSoon")}</output>;
+	return { place, tooSoon, said };
 }
 
 /** Keeps the keyboard's place when the button it pressed is gone: on its change, or on the list. */
@@ -278,7 +332,7 @@ function Decision({
 	/** What was on the page when Send back was pressed: the note is about that, whatever comes meanwhile. */
 	const [back, setBack] = useState<typeof shown>();
 	const [note, setNote] = useState("");
-	const { place, tooSoon } = useSteady(
+	const { place, tooSoon, said } = useSteady(
 		`${needs} ${mayHaveRun} ${arrived?.states} ${back !== undefined} ${JSON.stringify(shown)}`,
 	);
 
@@ -386,8 +440,9 @@ function Decision({
 					<TextArea autoFocus maxLength={2000} onValueChange={setNote} rows={3} value={note} />
 				</ControlAndLabel>
 			)}
-			<div className={styles.actions} ref={place}>
+			<div className={styles.actions} data-swarm-buttons="" ref={place}>
 				{buttons()}
+				{decide === undefined ? null : said}
 			</div>
 			<ErrorLine text={action.error} />
 		</>
@@ -567,7 +622,7 @@ function Proposal({
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(decide);
-	const { place, tooSoon } = useSteady(`${before?.version}`);
+	const { place, tooSoon, said } = useSteady(`${before?.version}`);
 	const words = ({ by, heavy, minutes, waits, approval, onFail, commands, branch }: Stage) => [
 		t("stageBy", by),
 		...(branch === undefined ? [] : [t("stageBranch", branch)]),
@@ -593,7 +648,7 @@ function Proposal({
 			</div>
 			<Text className={styles.text}>{t("proposalWhy", proposedBy, why)}</Text>
 			<Lines lines={folds ? changed : lines} marked={before !== undefined} />
-			<div className={styles.actions} ref={place}>
+			<div className={styles.actions} data-swarm-buttons="" ref={place}>
 				{decide === undefined ? null : (
 					<>
 						<Button onClick={press(true)} pending={action.pending}>
@@ -602,6 +657,7 @@ function Proposal({
 						<Button hierarchy="secondary" onClick={press(false)} pending={action.pending}>
 							{t("decline")}
 						</Button>
+						{said}
 					</>
 				)}
 			</div>

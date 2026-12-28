@@ -520,3 +520,127 @@ it("folds what a proposal leaves as it is, and hangs a wrapped line under its ow
 	await at.user.click(whole);
 	assert.equal(at.screen.getByText(/git push origin/).checkVisibility(), true);
 });
+
+/** Two changes that wait for approval, the tab open and at rest. */
+async function twoWaiting() {
+	const { page: at, now } = await opened([
+		...ACCEPTED,
+		...[open("Stop button"), ...waiting(1, "a"), open("Sign-ins kept"), ...waiting(2, "b")],
+	]);
+	await show(at);
+	const approve = (change: number) =>
+		document.querySelector<HTMLElement>(`[data-swarm-change='${change}'] [data-swarm-buttons] button`)!;
+	const sent = () => calls(at, "decideStage").length;
+	const refusedNow = () =>
+		at.screen.queryAllByRole("status").some((one: HTMLElement) => /^This just/.test(one.textContent!));
+	return { at, now, approve, sent, refusedNow };
+}
+
+/** Something above the board, `height` high. */
+function above() {
+	const one = document.createElement("div");
+	document.querySelector("[data-swarm-board]")!.parentElement!.prepend(one);
+	return (height: number) => {
+		one.style.height = `${height}px`;
+	};
+}
+
+it("counts a held press from when it began, and says when it takes none", async () => {
+	const { at, approve, sent, refusedNow } = await twoWaiting();
+	const grow = above();
+	await settled();
+	await at.user.mouse.move(approve(1));
+	// It moves a little while it is held, and stays under the pointer.
+	await at.user.mouse.down();
+	grow(4);
+	await after(100);
+	await at.user.mouse.up();
+	await after(50);
+	assert.deepEqual([sent(), refusedNow()], [0, true]);
+	const { top } = approve(1).getBoundingClientRect();
+	// Begun too soon after it, and held until long after.
+	await at.user.mouse.down();
+	await settled();
+	await at.user.mouse.up();
+	await after(50);
+	assert.deepEqual([sent(), refusedNow()], [0, true]);
+	await waitFor(() => assert.equal(refusedNow(), false), { timeout: 5_000 });
+	assert.equal(Math.abs(approve(1).getBoundingClientRect().top - top) < 1, true);
+	// At rest, but it moves right before a long press ends.
+	await at.user.mouse.down();
+	await after(1_000);
+	grow(8);
+	await at.user.mouse.up();
+	await after(50);
+	assert.deepEqual([sent(), refusedNow()], [0, true]);
+	await settled();
+	await at.user.mouse.down();
+	await after(1_000);
+	await at.user.mouse.up();
+	await waitFor(() => assert.equal(sent(), 1));
+});
+
+it("takes no press after something above the board moved it, but one after a person scrolled", async () => {
+	const { at, approve, sent } = await twoWaiting();
+	document.querySelector<HTMLElement>("[data-swarm-board]")!.style.paddingBlockEnd = "2000px";
+	const grow = above();
+	await settled();
+	grow(60);
+	await at.user.click(approve(2));
+	await after(200);
+	assert.equal(sent(), 0);
+	await settled();
+	const { top } = approve(2).getBoundingClientRect();
+	document.documentElement.scrollTop += 40;
+	await after(50);
+	assert.equal(Math.abs(approve(2).getBoundingClientRect().top - top) > 20, true);
+	await at.user.click(approve(2));
+	await waitFor(() => assert.equal(sent(), 1));
+});
+
+it("takes a press on a button that stays where it is while the list above it keeps growing", async () => {
+	const { at, approve, sent } = await twoWaiting();
+	document.querySelector<HTMLElement>("[data-swarm-board]")!.style.paddingBlockEnd = "2000px";
+	const list = document.querySelector<HTMLElement>("[data-swarm-change='1']")!;
+	const more = document.createElement("div");
+	more.style.height = "2000px";
+	list.before(more);
+	approve(2).scrollIntoView({ block: "center" });
+	await settled();
+	const { top } = approve(2).getBoundingClientRect();
+	const from = document.documentElement.scrollTop;
+	let height = 2000;
+	const grows = setInterval(() => {
+		height += 20;
+		more.style.height = `${height}px`;
+	}, 60);
+	try {
+		await settled();
+		assert.equal(document.documentElement.scrollTop > from + 100, true);
+		assert.equal(Math.abs(approve(2).getBoundingClientRect().top - top) < 2, true);
+		await at.user.mouse.move(approve(2));
+		await at.user.mouse.down();
+		await after(100);
+		await at.user.mouse.up();
+		await waitFor(() => assert.equal(sent(), 1));
+	} finally {
+		clearInterval(grows);
+	}
+});
+
+it("judges a click that no finger, mouse or key began when it comes", async () => {
+	const { at, now, approve, sent, refusedNow } = await twoWaiting();
+	// A press that slid off the button began nothing for it.
+	await at.user.mouse.move(approve(1));
+	await at.user.mouse.down();
+	await at.user.mouse.move(document.querySelector("[data-swarm-board]")!);
+	await at.user.mouse.up();
+	await now(submit(1, sha("c")), check(1, sha("c")));
+	await waitFor(() => assert.equal(approve(1).closest("[data-swarm-change]")!.textContent!.includes("ccccccc"), true));
+	approve(1).click();
+	await after(100);
+	assert.deepEqual([sent(), refusedNow()], [0, true]);
+	await settled();
+	approve(1).click();
+	await waitFor(() => assert.equal(sent(), 1));
+});
