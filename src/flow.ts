@@ -98,6 +98,11 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 				: undefined;
 		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
 		const newest = change.commits.at(-1);
+		const packages = new Set(
+			flow.evidence.flatMap(({ commit, packages }) =>
+				commit === newest?.sha && packages !== undefined ? [packages] : [],
+			),
+		);
 		const approved = evidence.findLast(
 			({ kind, commit, stage }) => kind === "approved" && commit === newest?.sha && stage === now?.stage.name,
 		);
@@ -112,6 +117,7 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 			...(now?.mayHaveRun ? { mayHaveRun: true } : {}),
 			...(now?.mayHaveRun && now.cut?.arrived ? { arrived: now.cut.arrived } : {}),
 			...(other ? { settingsChanged: changedKeys(before, newest!.settings) } : {}),
+			...(packages.size > 1 ? { packagesChanged: true } : {}),
 			...(run === undefined ? {} : { run }),
 		};
 	};
@@ -504,9 +510,11 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				{
 					run,
 					result,
+					packages,
 					arrived,
 				}: {
 					run: string;
+					packages?: string;
 					result: { pass: boolean; command: string; exitCode: number | null; output: string };
 					arrived?: Arrived;
 				},
@@ -528,7 +536,15 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					}
 					next.begun = next.begun.filter((one) => one !== begun);
 					const { change: n, stage, commit, by } = begun;
-					add(next, { change: n, stage, commit, by, kind: "result", ...result });
+					add(next, {
+						change: n,
+						stage,
+						commit,
+						by,
+						kind: "result",
+						...result,
+						...(packages === undefined ? {} : { packages }),
+					});
 				}, ctx);
 				return null;
 			},

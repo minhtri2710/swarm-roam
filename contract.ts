@@ -250,6 +250,8 @@ export const Evidence = obj({
 	exitCode: opt(union([int(), nul()])),
 	output: opt(str()),
 	target: opt(Target),
+	/** A hash of the `node_modules` its commands began with; empty: none. */
+	packages: opt(str()),
 });
 export type Evidence = Static<typeof Evidence>;
 
@@ -285,6 +287,8 @@ export const ChangeView = obj({
 	arrived: opt(Look),
 	/** It waits for an approval once more, as these git settings changed; none named: only their order. */
 	settingsChanged: opt(arr(str())),
+	/** Commands ran on its newest commit with other installed packages than before. */
+	packagesChanged: opt(bool()),
 	blockers: arr(int()),
 	run: opt(RunRow),
 });
@@ -419,7 +423,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				/** `target`: as the worker found it right before a command. */
 				begin: method(obj({ run: RunId, doing: Doing, target: Target })),
 				/** The result of a run that `begin` allowed. `arrived`: for a pass of a stage with a branch. */
-				ran: method(obj({ run: RunId, result: Ran, arrived: opt(Arrived) })),
+				ran: method(obj({ run: RunId, result: Ran, packages: opt(str({ max: 64 })), arrived: opt(Arrived) })),
 				/** Before such a look: refuses one through other git settings than the stage ran with. */
 				mayLook: method(obj({ doing: Doing, settings: GitSettings })),
 				/** A new look, for a stage that may have run. */

@@ -53,6 +53,8 @@ export const ownerOf = (gitDir: string) => `${gitDir}/swarm-owner`;
 export type StageRun = {
 	/** Before its folder is made; what it answers is called once that is gone. */
 	readonly holds?: (folder: { id: string; path: string }) => Promise<() => Promise<unknown>>;
+	/** Has `node_modules` copied in, and is told a hash of it before the commands begin; empty: there is none. */
+	readonly packages?: (hash: string) => void;
 	/** Once all commands passed, while the folder is there. */
 	readonly after?: (gitDir: string) => Promise<void>;
 };
@@ -139,6 +141,21 @@ const OTHER_CONTENT = `files=$(git rev-parse --git-dir)/swarm-files
 git ls-files -s | grep '^100' > "$files" || exit 0
 cut -f2- "$files" | git hash-object --no-filters --stdin-paths | paste -d' ' - "$files" |
 	awk '$1 != $3 { sub(/^[^\\t]*\\t/, ""); print; exit }'`;
+
+/** Prints a hash of all in node_modules: the content of each file, which of them can run, and where links lead. $1: a file to use. */
+const PACKAGES = `set -e
+export LC_ALL=C
+if find -H node_modules -name "*
+*" | grep -q .; then echo "a name in node_modules has a line break" >&2; exit 1; fi
+find -H node_modules -type f | sort >"$1"
+git hash-object --no-filters --stdin-paths <"$1" >"$1-ids"
+{
+	paste "$1-ids" "$1"
+	find -H node_modules -type f -perm -u+x | sort
+	{ if [ -L node_modules ]; then echo node_modules; fi; find -H node_modules -type l; } | sort | while IFS= read -r one; do
+		printf '%s %s\\n' "$one" "$(readlink "$one")"
+	done
+} | git hash-object --stdin`;
 
 /** Prints whether address $1 has commit $3 on branch $2, at its tip or below; fails when it can't be asked. */
 const LOOK = `export GIT_TERMINAL_PROMPT=0
@@ -286,6 +303,11 @@ export class Repo {
 			if ((await this.ran(this.main, args)).code === 0) found.push(other);
 		}
 		return found;
+	}
+
+	/** Whether packages are installed here. */
+	async installed(): Promise<boolean> {
+		return (await this.exists(`${this.top}/node_modules`)) || (await this.exists(`${this.main}/node_modules`));
 	}
 
 	/** The folders of submodules in commit `sha`, which are empty in a stage. */
@@ -473,12 +495,18 @@ export class Repo {
 		try {
 			if (stage) await this.clean(path, sha, id);
 			else await this.git(this.main, "worktree", "add", "--detach", path, sha);
-			for (const from of commands.length === 0 ? [] : new Set([this.top, this.main])) {
+			const bare = commands.length === 0 || (stage !== undefined && stage.packages === undefined);
+			for (const from of bare ? [] : new Set([this.top, this.main])) {
 				if (!(await this.exists(`${from}/node_modules`)) || (await this.exists(`${path}/node_modules`))) continue;
 				const copy = 'if [ "$(uname)" = Darwin ]; then cp -cRP "$1" "$2"; else cp -RP --reflink=auto "$1" "$2"; fi';
 				const args = ["/bin/sh", "-c", copy, "copy", `${from}/node_modules`, `${path}/node_modules`];
 				const { code, all } = await run(this.env, args, path, COPY_TIMEOUT_S, this.context);
 				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${all.slice(-OUTPUT_TAIL)}`);
+			}
+			if (stage?.packages !== undefined) {
+				const how = { script: PACKAGES, timeout: COPY_TIMEOUT_S };
+				const there = !bare && (await this.exists(`${path}/node_modules`));
+				stage.packages(there ? await this.frozen(path, settingsOf(gitDir), [`${gitDir}/swarm-packages`], how) : "");
 			}
 			for (const command of commands) {
 				const ran = await shell(command, `${path}/${this.prefix}`, stage ? gitDir : undefined);

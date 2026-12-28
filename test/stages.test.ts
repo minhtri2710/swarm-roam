@@ -650,3 +650,32 @@ it("asks a person again when git settings changed after the approval, before a p
 		rmSync(other, { recursive: true });
 	}
 });
+
+it("says when the installed packages changed between runs, and gives a stage with an approval none", async () => {
+	const packages = (text: string) => {
+		mkdirSync(join(dir, "node_modules/zz"), { recursive: true });
+		writeFileSync(join(dir, "node_modules/zz/index.js"), text);
+	};
+	writeFileSync(join(dir, ".git/info/exclude"), "node_modules\n");
+	const suite = { ...STAGES[2]!, commands: ["grep -q good node_modules/zz/index.js"], onFail: "retry" as const };
+	await accepted("Packages", [suite, { ...STAGES[3]!, commands: ["cat node_modules/zz/index.js"] }]);
+	try {
+		packages("bad");
+		const { n, sha } = await made("Packages", () => {});
+		const failed = await main<Done>(stage(n, "Suite", sha));
+		assert.deepEqual([failed.result.pass, failed.change.packagesChanged], [false, undefined]);
+		packages("good");
+		const passed = await main<Done>(stage(n, "Suite", sha));
+		assert.deepEqual(
+			[passed.result.pass, passed.change.needs, passed.change.packagesChanged],
+			[true, "approval", true],
+		);
+		await decide(n, "Push", sha);
+		const { result } = await main<Done>(stage(n, "Push", sha));
+		assert.equal(result.pass, false);
+		assert.match(result.output!, /^A possible reason: .*approval has no node_modules.*install/);
+		await dropped(n);
+	} finally {
+		rmSync(join(dir, "node_modules"), { recursive: true });
+	}
+});

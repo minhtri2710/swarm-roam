@@ -65,8 +65,12 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   failed commit itself without that word. A rewritten commit is another one to git, so
   that way round stays open.
 - Commands run in a repository made for that one stage, each with the stage's time limit. It has the commit with its
-  history, a copy of `node_modules`, and as `origin` the address a push goes to. The hooks, settings, other branches and
+  history, a copy of the `node_modules` in the change's folder, and as `origin` the address a push goes to. The hooks, settings, other branches and
   replaced objects of your repository are not in it.
+- Installed packages belong to no commit. If commands ran on the same commit with other packages than before, the change
+  says so, also when you approve a later stage. A stage that needs your approval gets no `node_modules`: its commands
+  install what they need themselves, from the lockfile. Packages behind a link that leads out of `node_modules` are not
+  compared.
 - Of your own git settings a stage gets a copy, taken before the push address is compared with the one you approved, and
   only of those for signing in, reaching the remote and your name (`credential`, `url`, `http`, `ssh`, `user` and the
   like). Changing yours while a command runs changes nothing. If they

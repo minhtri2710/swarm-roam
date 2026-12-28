@@ -180,7 +180,7 @@ export function stageTools(
 				"coordinator or anyone; items to answer, or commands that must exit 0 in a clean repository with only the commit and its history, where git runs no hooks; heavy: " +
 				"true for commands that run alone; minutes for each command; branch: where the commands push to, so that they pass only " +
 				"once every push address of origin has the commit there: name it for each push to a branch; approval: true when a person must approve the " +
-				"commit first; waits: true on the first stage that must not begin before the changes it comes after are done, " +
+				"commit first, and then its commands get no node_modules: they install what they need from the lockfile; waits: true on the first stage that must not begin before the changes it comes after are done, " +
 				"such as the push; onFail: fix (needs a new commit) or retry (the same commit may try again).",
 			parameters: obj({
 				swarm: Swarm,
@@ -279,7 +279,7 @@ export function stageTools(
 				if (answers !== undefined || stage?.commands === undefined)
 					await work(swarm, context, (to, ctx) => to.answer({ doing, answers: answers ?? [] }, ctx));
 				else {
-					const { commands, heavy = false, minutes, branch } = stage;
+					const { commands, heavy = false, minutes, branch, approval = false } = stage;
 					const pushes = commits.at(-1)?.pushes ?? [];
 					const missed = (arrived: Arrived) => {
 						const which = (state: Arrived[number]) =>
@@ -328,6 +328,7 @@ export function stageTools(
 							});
 							// Before each command: one that ran may have changed where a push goes.
 							let arrived: Arrived | undefined;
+							let packages: string | undefined;
 							let settings: GitSettings | undefined;
 							const failed = await repo.check(
 								shortId(swarm),
@@ -345,6 +346,14 @@ export function stageTools(
 								},
 								{
 									holds: holding(api, swarm, context),
+									// They are in neither the commit nor what a person approved.
+									...(approval
+										? {}
+										: {
+												packages: (hash) => {
+													packages = hash;
+												},
+											}),
 									after: async (gitDir) => {
 										if (branch === undefined) return;
 										// The last command may have changed them.
@@ -364,6 +373,10 @@ export function stageTools(
 									? []
 									: [`A stage has no submodules, their folders are empty: ${empty.slice(0, 5).join(", ")}`];
 							if (failed !== undefined && failed.exitCode !== null) {
+								if (approval && (await repo.installed()))
+									said.unshift(
+										"A possible reason: a stage with an approval has no node_modules, so its commands must install what they need from the lockfile",
+									);
 								const refused = NO_SIGN_IN.test(failed.output);
 								const own = refused || /\bpush\b/.test(failed.command) ? await repo.ownSignIn() : [];
 								if (own.length > 0)
@@ -375,7 +388,15 @@ export function stageTools(
 							const result = { pass: failed === undefined, ...ran, output };
 							// They ran, so it is recorded, also when the swarm was stopped at that moment.
 							await work(swarm, context, (to, ctx) =>
-								to.ran({ run, result, ...(arrived === undefined ? {} : { arrived }) }, ctx),
+								to.ran(
+									{
+										run,
+										result,
+										...(packages === undefined ? {} : { packages }),
+										...(arrived === undefined ? {} : { arrived }),
+									},
+									ctx,
+								),
 							);
 							if (arrived?.some((one) => one !== "there")) throw missed(arrived);
 						},
