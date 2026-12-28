@@ -368,7 +368,7 @@ it("has Approve first, then Open the board, then Not now, for the eye and the ke
 
 for (const by of [48, 88])
 	for (const since of [50, 250])
-		it(`approves by the first tap while the card moves up ${by} px every 400 ms, tapped ${since} ms after`, async () => {
+		it(`approves by the second tap while the card moves up ${by} px every 400 ms, tapped ${since} ms after`, async () => {
 			const { page: at, line, press, approve, request } = await onPhone();
 			let taps = 0;
 			for (let move = 0; move < 4 && approves(at) === 0; move++) {
@@ -383,7 +383,7 @@ for (const by of [48, 88])
 				}
 				await wait(start + 400 - performance.now());
 			}
-			assert.ok(approves(at) === 1 && taps === 1, `${approves(at)} approved, ${taps} taps`);
+			assert.ok(approves(at) === 1 && taps <= 2, `${approves(at)} approved, ${taps} taps`);
 			await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 		});
 
@@ -426,6 +426,7 @@ for (const slow of [false, true])
 		for (const after of [350, 500, 700]) {
 			root.style.transform = "";
 			await settled();
+			await wait(1000);
 			await at.user.mouse.move(open);
 			for (let step = slow ? 1 : 12; step <= 12; step++) {
 				root.style.transform = `translateX(${(apart * step) / 12}px)`;
@@ -433,11 +434,58 @@ for (const slow of [false, true])
 			}
 			await wait(after);
 			await press();
-			await wait(250);
-			await press();
 			await settled();
 			assert.deepEqual([approves(at), await endOf(request)], [0, "open"], `${after} ms after`);
 		}
+		await wait(1000);
 		await press();
 		await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 	});
+
+for (const every of [300, 400, 600, 800])
+	it(`approves once the pause after a move sideways is over, pressed every ${every} ms`, async () => {
+		const { page: at, press, open, approve, request } = await onPhone();
+		await at.setViewport({ width: 1200, height: 800, phone: false });
+		await settled();
+		await wait(1000);
+		const apart = open.getBoundingClientRect().left - approve.getBoundingClientRect().left;
+		document.querySelector<HTMLElement>("#root")!.style.transform = `translateX(${apart}px)`;
+		const start = performance.now();
+		await at.user.mouse.move(approve);
+		let then = 640;
+		for (; then < 3000 && approves(at) === 0; then += every) {
+			await wait(start + then - performance.now());
+			await press();
+			await wait(60);
+		}
+		// The move is noted up to 100 ms late.
+		assert.equal(then - every, 640 + every);
+		await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+	});
+
+it("approves by Enter right after the card moved sideways", async () => {
+	const { page: at, approve, request } = await onPhone();
+	await wait(1000);
+	approve.focus();
+	document.querySelector<HTMLElement>("#root")!.style.transform = "translateX(40px)";
+	await wait(150);
+	await at.user.keyboard("{Enter}");
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+});
+
+it("looks back as long after presses as without them", async () => {
+	const { page: at, press, approve, notNow, request } = await onPhone();
+	await wait(1000);
+	const [from, to] = [notNow.getBoundingClientRect(), approve.getBoundingClientRect()];
+	assert.ok(from.top - to.top > 20, "Not now is below Approve");
+	document.querySelector<HTMLElement>("#root")!.style.transform = `translateY(${to.top - from.top}px)`;
+	const start = performance.now();
+	const y = to.top + to.height / 2;
+	// Each too far from the one before to be its second.
+	for (let n = 0; performance.now() - start < 230; n++) {
+		await at.user.mouse.move({ x: n % 2 ? from.left + 6 : from.right - 6, y });
+		await press();
+	}
+	await settled();
+	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
+});

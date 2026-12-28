@@ -35,7 +35,7 @@ const PLAN = {
 };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A session whose agent answered once and then raised the card of a plan. `end`: how the card ended. */
+/** A session whose agent answered once and then raised the card of a plan. `end`: how the card ended; `approved`: the plan. */
 async function planned(page: OpenedPage) {
 	const { host } = page.server;
 	const by = { kind: "person", person: page.as.person } as const;
@@ -79,7 +79,12 @@ async function planned(page: OpenedPage) {
 				const now = await until((await ctx.get(RequestOutcomeOf, { request })).outcome, () => true, ctx);
 				return now.kind === "resolved" ? (now.result as { text: string }).text : now.kind;
 			}, context);
-		return { path: `/w/${pi}/${workspace}`, end };
+		const approved = () =>
+			host.root(async (ctx) => {
+				const swarm = withTicks(await ctx.get(SwarmKind.contract, { workspace, thing }), "read")!.swarm;
+				return (await until(swarm, () => true, ctx)).approved;
+			}, context);
+		return { path: `/w/${pi}/${workspace}`, end, approved };
 	}, context);
 }
 
@@ -174,6 +179,113 @@ it(
 			await press(before.x, before.y);
 			await browser.wait(`${open} === undefined`);
 			assert.equal(await card.end(), "Approved");
+		} finally {
+			await page.close(context);
+		}
+	},
+);
+
+const named = (text: string) =>
+	`[...document.querySelectorAll("[data-swarm-card] button")].find((one) => one.textContent === "${text}")`;
+const EVERY = [300, 400, 600, 800];
+
+for (const lost of [false, true])
+	it(
+		`approves by the first tap on Approve, ${lost ? "after one that was not taken" : "on a card at rest"}, however long the finger stays`,
+		{ skip: BROWSER_SKIP, timeout: 120_000 },
+		async () => {
+			const viewport = { width: 320, height: 800, phone: true };
+			const page = await openPage({ plugins: [ROOT, TEST_MODEL_PROVIDER], as: owner, viewport }, context);
+			try {
+				const { browser } = page;
+				const middle = (name: string) =>
+					browser.evaluate<{ x: number; y: number }>(
+						`(() => { const r = ${named(name)}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+					);
+				const tap = async (at: { x: number; y: number }, held = 0) => {
+					await browser.call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+					await wait(held);
+					await browser.call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+				};
+				const cases = [
+					...(lost ? EVERY.map((every) => [every, 0] as const) : []),
+					...[50, 100, 200].map((held) => [300, held] as const),
+				];
+				for (const [every, held] of cases) {
+					const card = await planned(page);
+					await page.open(card.path);
+					await browser.wait(`${named("Approve and start")} !== undefined`);
+					await wait(1500);
+					if (lost) {
+						const before = await middle("Approve and start");
+						const by = (await middle("Open the board")).y - before.y;
+						assert.ok(by > 20, "Open is below Approve");
+						// As a line of an answer moves it: Open comes where the finger goes.
+						await browser.evaluate(
+							`document.querySelector("[data-swarm-card]").style.transform = "translateY(${-by}px)"`,
+						);
+						await wait(60);
+						await tap(before);
+					}
+					let taps = 0;
+					for (; taps < 5 && !(await card.approved()); taps++) {
+						await wait(every);
+						await tap(await middle("Approve and start"), held);
+						await wait(100);
+					}
+					const how = `every ${every} ms, held ${held} ms`;
+					assert.equal(await browser.evaluate('document.querySelector("[data-swarm-board]")'), null, how);
+					assert.deepEqual([await card.approved(), taps], [true, 1], how);
+				}
+			} finally {
+				await page.close(context);
+			}
+		},
+	);
+
+it(
+	"approves once the pause after the divider is over, however often it is clicked",
+	{ skip: BROWSER_SKIP, timeout: 90_000 },
+	async () => {
+		const viewport = { width: 1900, height: 900, phone: false };
+		const page = await openPage({ plugins: [ROOT, TEST_MODEL_PROVIDER], as: owner, viewport }, context);
+		try {
+			const { browser } = page;
+			const mouse = (type: string, x: number, y: number, buttons = 0) =>
+				browser.call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+			const press = async ({ x, y }: { x: number; y: number }) => {
+				for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(type, x, y);
+			};
+			const middle = (one: string) =>
+				browser.evaluate<{ x: number; y: number }>(
+					`(() => { const r = ${one}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + Math.min(300, r.height / 2) }; })()`,
+				);
+			for (const every of EVERY) {
+				const card = await planned(page);
+				await page.open(card.path);
+				await browser.wait(`${named("Open the board")} !== undefined`);
+				await wait(1000);
+				await press(await middle(named("Open the board")));
+				await browser.wait('document.querySelector("[data-swarm-board]") !== null');
+				await wait(1000);
+				const { x, y } = await middle('document.querySelector("[data-pane-divider][data-direction=row]")');
+				// Back and forth, so that it can go as far for each card.
+				const to = every === 300 || every === 600 ? 256 : -256;
+				await mouse("mouseMoved", x, y);
+				await mouse("mousePressed", x, y, 1);
+				for (let step = 1; step <= 8; step++) await mouse("mouseMoved", x + (to / 8) * step, y, 1);
+				await mouse("mouseReleased", x + to, y);
+				const start = performance.now();
+				const approve = await middle(named("Approve and start"));
+				let then = 640;
+				for (; then < 3000 && !(await card.approved()); then += every) {
+					await wait(start + then - performance.now());
+					await press(approve);
+					await wait(60);
+				}
+				const took = then - every;
+				assert.equal(took, 640 + every, `every ${every} ms: ${took} ms`);
+			}
 		} finally {
 			await page.close(context);
 		}
