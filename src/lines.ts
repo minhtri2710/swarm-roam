@@ -5,6 +5,16 @@ import type { Stage } from "../contract.ts";
 const ODD = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 export const isOneLine = (text: string) => text.search(ODD) === -1;
 
+/** `text` of an agent as one line, also one stored before such a text was refused: what was odd in it is seen. */
+export const plain = (text: string) => text.replace(ODD, "\ufffd").replace(/\s+/g, " ");
+/** Each command with its further lines, which are marked as a shell marks them. */
+export const commandLines = (commands: readonly string[]): string[] =>
+	commands.flatMap((command) =>
+		command
+			.split("\n")
+			.map((line, at) => (at === 0 ? "$ " : "> ") + line.replace(ODD, (odd) => (odd === "\t" ? odd : "\ufffd"))),
+	);
+
 /** `stage`: whose line it is. */
 type Words = { readonly stage: string; readonly text: string };
 export type Line = Words & { readonly kind: "same" | "added" | "removed" };
@@ -45,9 +55,9 @@ export function changedOnly(lines: readonly Line[]): Line[] {
 export const linesOf = (stages: readonly Stage[], words: (stage: Stage) => readonly string[]): Words[] =>
 	stages.flatMap((stage) =>
 		[
-			stage.name,
+			plain(stage.name),
 			...words(stage).map((line) => `   ${line}`),
-			...(stage.items ?? []).map((item) => `   • ${item}`),
-			...(stage.commands ?? []).map((command) => `   $ ${command}`),
-		].map((text) => ({ stage: stage.name, text })),
+			...(stage.items ?? []).map((item) => `   • ${plain(item)}`),
+			...commandLines(stage.commands ?? []).map((line) => `   ${line}`),
+		].map((text) => ({ stage: plain(stage.name), text })),
 	);

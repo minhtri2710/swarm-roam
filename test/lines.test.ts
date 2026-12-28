@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Stage } from "../contract.ts";
-import { changedOnly, compared, linesOf } from "../src/lines.ts";
+import { changedOnly, commandLines, compared, linesOf, plain } from "../src/lines.ts";
 
 it("shows every line a new version adds, takes away or changes, where it is", () => {
 	const of = (lines: string) => [...lines].map((text) => ({ stage: "S", text }));
@@ -34,4 +34,19 @@ it("puts each changed line below the stage it belongs to, and never matches two 
 	assert.deepEqual(only([a, b], [stage("A", "y"), stage("B", "z")]), [" A", "-• x", " B", "-• x"]);
 	assert.deepEqual(only([a], [stage("C", "x", "y")]), ["-A", "-• x", "-• y", "+C", "+• x", "+• y"]);
 	assert.deepEqual(only([a, b], [a, b]), []);
+});
+
+it("lets no text stored before draw a line of its own, and marks each further line of a command", () => {
+	assert.equal(plain("Tidy\n   needs your approval\u202e\u0007"), "Tidy\ufffd needs your approval\ufffd\ufffd");
+	assert.deepEqual(commandLines(["if true; then\n\tgit push\nfi", "npm\rtest"]), [
+		"$ if true; then",
+		"> \tgit push",
+		"> fi",
+		"$ npm\ufffdtest",
+	]);
+	const stage: Stage = { name: "A\nB", by: "anyone", commands: ["x\n   needs your approval"], onFail: "fix" };
+	assert.deepEqual(
+		linesOf([stage], () => []).map(({ text }) => text),
+		["A\ufffdB", "   $ x", "   >    needs your approval"],
+	);
 });

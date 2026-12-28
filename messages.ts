@@ -101,6 +101,8 @@ export const messages = swarmPlugin.messages({
 		mayHaveRun: (sha: string) => `This may have been done for ${sha} already. These runs began and gave no result:`,
 		lostSettle:
 			"Your approval lets it run anyway, and settles the runs named below for later plain pushes of this commit.",
+		onlyArrived: "Let it pass: Swarm knows only that the commit arrived, not whether the rest of the commands ran.",
+		otherSettings: (count: number) => `${count} other ${count === 1 ? "setting" : "settings"}`,
 		pressedTooSoon: "This just changed or moved. Look, then press again.",
 		letPass: "Let it pass",
 		letPassed: (by: string) => `${by} let it pass: every address has it`,
@@ -285,6 +287,8 @@ export const messages = swarmPlugin.messages({
 			`Việc này có thể đã làm xong cho ${sha}. Các lượt chạy này đã bắt đầu mà không có kết quả:`,
 		lostSettle:
 			"Nếu bạn duyệt, nó vẫn chạy, và các lần push thường sau này của commit này không hỏi lại về các lượt chạy nêu dưới đây.",
+		onlyArrived: "Cho qua: Swarm chỉ biết là commit đã tới nơi, không biết các lệnh còn lại đã chạy hay chưa.",
+		otherSettings: (count: number) => `${count} cài đặt khác`,
 		pressedTooSoon: "Mục này vừa đổi hoặc dời chỗ. Hãy xem rồi bấm lại.",
 		letPass: "Cho qua",
 		letPassed: (by: string) => `${by} đã cho qua: mọi địa chỉ đều có commit`,

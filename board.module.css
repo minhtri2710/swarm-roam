@@ -121,7 +121,7 @@
 }
 
 .change > :is(ul, pre, dl),
-.change li > pre {
+.change :is(li, dd) > pre {
 	margin-block: 0;
 }
 

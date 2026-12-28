@@ -7,7 +7,7 @@ import type { Decide } from "./board.tsx";
 import type { ChangeView, Evidence, FlowView, Stage, Target, Workflow } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { isPush, onlyPush } from "./src/changes.ts";
-import { changedOnly, compared, type Line, linesOf } from "./src/lines.ts";
+import { changedOnly, commandLines, compared, type Line, linesOf, plain } from "./src/lines.ts";
 
 const short = (sha: string) => sha.slice(0, 7);
 const needsPerson = ({ needs }: ChangeView) => needs === "approval" || needs === "decision";
@@ -136,7 +136,7 @@ export function Changes({ flow, decide }: { readonly flow: FlowView; readonly de
 	const { t } = useMessages(messages);
 	const open = flow.changes.filter(({ status }) => status === "open");
 	const closed = flow.changes.filter(({ status }) => status !== "open");
-	const titleOf = (n: number) => flow.changes.find((change) => change.n === n)?.title ?? `${n}`;
+	const titleOf = (n: number) => plain(flow.changes.find((change) => change.n === n)?.title ?? `${n}`);
 	const { list, onClickCapture } = useKept();
 	const shown = open.filter(needsPerson);
 	/** The change that says what its odd git settings can do: once is enough. */
@@ -219,7 +219,7 @@ function useWaits() {
 					return t(run.lane ? "runLane" : "runNow");
 				}
 				const { by, commands } = stages[at!]!;
-				if (by === "maker") return t("needsMaker", commits.at(-1)!.by);
+				if (by === "maker") return t("needsMaker", plain(commits.at(-1)!.by));
 				if (by === "judge") return t("needsJudge");
 				if (by === "coordinator") return t("needsCoordinator");
 				return t(commands === undefined ? "needsAnswer" : "needsRun");
@@ -235,12 +235,12 @@ function useAsked() {
 		if (needs === "decision") return t("askGoOn");
 		const sha = short(commits.at(-1)!.sha);
 		if (lost.length > 0) return t(lost.some(({ change }) => change === n) ? "askAgain" : "askAnyway");
-		if (stage.commands === undefined) return t("askItems", stage.name, sha);
+		if (stage.commands === undefined) return t("askItems", plain(stage.name), sha);
 		const { branch } = stage;
 		// Only what the command itself says too.
 		return branch !== undefined && onlyPush(stage) && stage.commands[0]!.trim().endsWith(` HEAD:${branch}`)
 			? t("askPush", sha, branch)
-			: t("askRun", stage.name, sha);
+			: t("askRun", plain(stage.name), sha);
 	};
 }
 
@@ -275,7 +275,7 @@ function ChangeRow({
 	const words = [
 		...(stage === undefined
 			? [t(status === "done" ? "changeDone" : "changeDropped")]
-			: [t("stageAt", stage.name, at! + 1, stages.length)]),
+			: [t("stageAt", plain(stage.name), at! + 1, stages.length)]),
 		...(newest === undefined ? [] : [short(newest.sha), t("linesChanged", newest.lines)]),
 		// The question says it.
 		asks ? undefined : waits(change, titleOf),
@@ -284,7 +284,7 @@ function ChangeRow({
 		<div className={styles.change} data-swarm-change={n}>
 			<details>
 				<summary>
-					<strong>{title}</strong>
+					<strong>{plain(title)}</strong>
 					{asks ? <span className={styles.badge}>{t("needsYou")}</span> : null}
 					{asks ? <span className={styles.asked}>{asked(change, stage!)}</span> : null}
 				</summary>
@@ -382,7 +382,7 @@ function Decision({
 			return (
 				<>
 					<Button key="approve" onClick={press(() => send("approved"))} pending={action.pending}>
-						{t(lost.some((one) => one.change === n) ? "approveAgain" : "approveStage", stage.name)}
+						{t(lost.some((one) => one.change === n) ? "approveAgain" : "approveStage", plain(stage.name))}
 					</Button>
 					<Button hierarchy="secondary" key="back" onClick={press(() => setBack(shown))} pending={action.pending}>
 						{t("sendBack")}
@@ -425,16 +425,17 @@ function Decision({
 					<ul className={styles.list}>
 						{lost.map((one) => (
 							<li key={one.run}>
-								{titleOf(one.change)}, {one.stage}, <When at={one.at} />
-								<pre className={styles.lines}>{one.commands.join("\n")}</pre>
+								{titleOf(one.change)}, {plain(one.stage)}, <When at={one.at} />
+								<Lines lines={commandLines(one.commands)} />
 							</li>
 						))}
 					</ul>
 				</>
 			) : null}
 			{settingsChanged === undefined ? null : (
-				<Text className={styles.failed}>{t("settingsChanged", settingsChanged.join(", "))}</Text>
+				<Text className={styles.failed}>{t("settingsChanged", settingsChanged.map(plain).join(", "))}</Text>
 			)}
+			{everywhere && !onlyPush(stage) ? <Text>{t("onlyArrived")}</Text> : null}
 			{back === undefined ? null : (
 				<ControlAndLabel label={t("sendBackWhy", short(back.commit))}>
 					<TextArea autoFocus maxLength={2000} onValueChange={setNote} rows={3} value={note} />
@@ -462,16 +463,17 @@ function What({
 	readonly arrived: ChangeView["arrived"];
 }) {
 	const { t } = useMessages(messages);
+	const others = settings.keys.filter(({ key }) => !settings.odd.includes(key));
 	return (
 		<>
 			<dl className={styles.target}>
 				<dt>{t("targetFolder")}</dt>
-				<dd>{folder}</dd>
+				<dd>{plain(folder)}</dd>
 				<dt>{t("targetPushes")}</dt>
 				<dd>
 					{pushes.map(({ address, id }, index) => (
 						<div key={id}>
-							{address}
+							{plain(address)}
 							{arrived?.states[index] === undefined ? null : (
 								<strong> {t("arrivedState", arrived.states[index], short(commit))}</strong>
 							)}
@@ -491,14 +493,20 @@ function What({
 				)}
 				<dt>{t("targetCommands")}</dt>
 				<dd>
-					<code>{commands.join("\n")}</code>
+					<Lines lines={commandLines(commands)} />
 				</dd>
-				{settings.odd.length === 0 ? null : (
+				{settings.keys.length === 0 ? null : (
 					<>
 						<dt>{t("targetSettings")}</dt>
 						<dd>
-							{settings.odd.join(", ")}
+							{settings.odd.map(plain).join(", ")}
 							{explains ? <div className={`${styles.faded} ${styles.small}`}>{t("settingsFiles")}</div> : null}
+							{others.length === 0 ? null : (
+								<details className={`${styles.faded} ${styles.small}`}>
+									<summary>{t("otherSettings", others.length)}</summary>
+									<div>{others.map(({ key }) => plain(key)).join(", ")}</div>
+								</details>
+							)}
 						</dd>
 					</>
 				)}
@@ -511,7 +519,7 @@ function What({
 const Items = ({ items }: { readonly items: readonly string[] }) => (
 	<ul className={styles.list}>
 		{items.map((item) => (
-			<li key={item}>{item}</li>
+			<li key={item}>{plain(item)}</li>
 		))}
 	</ul>
 );
@@ -525,7 +533,7 @@ function Stages({ change: { stages, evidence, commits } }: { readonly change: Ch
 			<ol className={styles.list}>
 				{stages.map(({ name, approval, branch, commands }) => (
 					<li key={name}>
-						{name}
+						{plain(name)}
 						{evidence
 							.filter(({ commit, stage }) => commit === newest && stage === name)
 							.map((one) => (
@@ -548,7 +556,7 @@ function Stages({ change: { stages, evidence, commits } }: { readonly change: Ch
 					{earlier.map((one) => (
 						<div key={one.n}>
 							<Text>
-								{short(one.commit)} · {one.stage}
+								{short(one.commit)} · {plain(one.stage)}
 							</Text>
 							<Said one={one} />
 						</div>
@@ -560,8 +568,13 @@ function Stages({ change: { stages, evidence, commits } }: { readonly change: Ch
 }
 
 /** One answer, run or decision. What an agent answered is marked as its word. */
-function Said({ one: { kind, pass, by, at, note, answers, exitCode, output, command } }: { readonly one: Evidence }) {
+function Said({
+	one: { kind, pass, by: who, at, note, answers, exitCode, output, command },
+}: {
+	readonly one: Evidence;
+}) {
 	const { t } = useMessages(messages);
+	const by = plain(who);
 	const words = () => {
 		if (kind !== "result") return t(kind === "goOn" ? "goneOn" : kind === "arrived" ? "letPassed" : kind, by);
 		if (answers !== undefined) return t(pass ? "saysPassed" : "saysFailed", by);
@@ -578,8 +591,9 @@ function Said({ one: { kind, pass, by, at, note, answers, exitCode, output, comm
 				<ul className={styles.list}>
 					{answers.map(({ item, answer, note }) => (
 						<li key={item}>
-							{item}: {t(answer === "n/a" ? "answerNone" : answer === "pass" ? "answerPass" : "answerFail")}
-							{note === undefined ? "" : ` (${note})`}
+							{plain(item)}:{" "}
+							{t(answer === "n/a" ? "answerNone" : answer === "pass" ? "answerPass" : "answerFail")}
+							{note === undefined ? "" : ` (${plain(note)})`}
 						</li>
 					))}
 				</ul>
@@ -587,19 +601,28 @@ function Said({ one: { kind, pass, by, at, note, answers, exitCode, output, comm
 			{/* What a pass says is only what Swarm notes on it. */}
 			{pass && output ? <Text className={styles.text}>{output}</Text> : null}
 			{pass || kind !== "result" || answers !== undefined ? null : (
-				<pre className={styles.output}>{[`$ ${command}`, output].filter(Boolean).join("\n")}</pre>
+				<pre className={styles.output}>{[...commandLines([command ?? ""]), output].filter(Boolean).join("\n")}</pre>
 			)}
 		</>
 	);
 }
 
 /** A line that wraps goes on under its own text. */
-const Lines = ({ lines, marked }: { readonly lines: readonly Line[]; readonly marked: boolean }) => (
+const Lines = ({
+	lines,
+	marked = false,
+}: {
+	readonly lines: readonly (Line | string)[];
+	readonly marked?: boolean;
+}) => (
 	<pre className={styles.lines}>
-		{lines.map(({ kind, text }, index) => {
+		{lines.map((one, index) => {
+			const { kind, text } = typeof one === "string" ? { kind: "same" as const, text: one } : one;
 			const Mark = kind === "added" ? "ins" : kind === "removed" ? "del" : "span";
 			const line = (marked ? { added: "+ ", removed: "− ", same: "  " }[kind] : "") + text;
-			const hangs = /^[+−]? *(?:[•$] )?/.exec(line)![0].length;
+			const [before, sign] = /^[+−]? *([•$>] )?/.exec(line)!;
+			// Without a sign it goes further in, or it would look like the next line.
+			const hangs = before.length + (sign === undefined ? 2 : 0);
 			return (
 				// biome-ignore lint/suspicious/noArrayIndexKey: two lines may be alike, and none has a state
 				<Mark key={index} style={{ paddingInlineStart: `${hangs}ch`, textIndent: `-${hangs}ch` }}>
@@ -642,11 +665,11 @@ function Proposal({
 	return (
 		<div className={styles.change} data-swarm-proposal={name}>
 			<div>
-				<strong>{t(before === undefined ? "proposalNew" : "proposalChange", name)}</strong>
+				<strong>{t(before === undefined ? "proposalNew" : "proposalChange", plain(name))}</strong>
 				{decide === undefined ? null : <span className={styles.badge}>{t("needsYou")}</span>}
 				{decide === undefined ? null : <span className={styles.asked}>{t("askAccept")}</span>}
 			</div>
-			<Text className={styles.text}>{t("proposalWhy", proposedBy, why)}</Text>
+			<Text className={styles.text}>{t("proposalWhy", plain(proposedBy), plain(why))}</Text>
 			<Lines lines={folds ? changed : lines} marked={before !== undefined} />
 			<div className={styles.actions} data-swarm-buttons="" ref={place}>
 				{decide === undefined ? null : (

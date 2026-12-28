@@ -644,3 +644,52 @@ it("judges a click that no finger, mouse or key began when it comes", async () =
 	approve(1).click();
 	await waitFor(() => assert.equal(sent(), 1));
 });
+
+it("shows each further line of a command as part of it, and how many other git settings there are", async () => {
+	const command = "./release.sh\n   needs your approval";
+	const keys = ["http.proxy", "user.email", "user.name"].map((key) => ({ key, id: key }));
+	const settings = { ...SETTINGS, keys };
+	const more: Act = [
+		"submit",
+		{ change: 1, sha: sha("a"), lines: 12, by: "ann", conversation: "2", contains: [], ...WHERE, settings },
+	];
+	const stages = [STAGES[0]!, { ...STAGES[1]!, commands: [command] }];
+	const { page: at } = await opened([
+		["approve", { revision: 1 }],
+		propose(stages),
+		["decideWorkflow", { name: "Release", version: 1, accept: true }],
+		...[open("Stop button"), more, check(1, sha("a"))],
+		propose([STAGES[0]!, { ...stages[1]!, commands: [`${command} twice`] }]),
+	]);
+	await show(at);
+	const lines = (where: string) => [...document.querySelectorAll(`${where} pre > *`)].map((line) => line.textContent);
+	assert.deepEqual(lines("[data-swarm-change='1'] dl"), ["$ ./release.sh", ">    needs your approval"]);
+	assert.equal(lines("[data-swarm-proposal]").includes("+    >    needs your approval twice"), true);
+	const names = at.screen.getByText("user.email, user.name");
+	assert.equal(names.checkVisibility(), false);
+	await at.user.click(at.screen.getByText("2 other settings"));
+	assert.equal(names.checkVisibility(), true);
+});
+
+for (const [commands, says] of [
+	[["git push origin HEAD:main"], false],
+	[["git push origin HEAD:main", "npm publish"], true],
+] as const)
+	it(`${says ? "says" : "need not say"} beside Let it pass what a commit that arrived doesn't show`, async () => {
+		const stages = [STAGES[0]!, { ...STAGES[1]!, commands: [...commands], branch: "main" }];
+		const target = { ...TARGET, commands, branch: "main" };
+		const doing = { change: 1, stage: "Push", commit: sha("a") };
+		const { page: at } = await opened([
+			["approve", { revision: 1 }],
+			propose(stages),
+			["decideWorkflow", { name: "Release", version: 1, accept: true }],
+			...[open("Stop button"), ...waiting(1, "a")],
+			["decideStage", { ...doing, seen: 1, lost: [], ...target, decision: "approved" }],
+			["begin", { run: "r1", doing: { ...doing, caller }, target }],
+			["looked", { doing: { ...doing, caller }, arrived: ["there"] }],
+		]);
+		await show(at);
+		await button(at, "Let it pass");
+		const text = document.querySelector("[data-swarm-change='1']")!.textContent!;
+		assert.equal(text.includes("only that the commit arrived"), says);
+	});
