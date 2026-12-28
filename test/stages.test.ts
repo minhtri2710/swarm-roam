@@ -342,7 +342,7 @@ it("pushes nowhere but where the approval said, also when that changes at the la
 	git(other, "init", "--bare", "-b", "main");
 	const url = (to: string) => git(dir, "remote", "set-url", "origin", to);
 	const before = head();
-	const sneaky = [`git remote set-url origin '${other}'`, "git push -q origin HEAD:main"];
+	const sneaky = [`git remote set-url --push origin '${other}'`, "git push -q origin HEAD:main"];
 	for (const [name, commands] of [
 		["Plain", STAGES[3]!.commands!],
 		["Sneaky", sneaky],

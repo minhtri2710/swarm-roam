@@ -41,7 +41,10 @@ async function run(
 /** Begins the lock git puts on a worktree while a start makes it, which tells it from one someone else made there. */
 const MAKING = "swarm start ";
 
-/** The check worktrees in use now, by this worker. */
+/** Begins the name of a stage's repository, in the swarm's folder of worktrees. */
+const STAGE = "_stage-";
+
+/** The check worktrees and stages' repositories in use now, by this worker. */
 const checking = new Set<string>();
 
 /** Agents' folders and branches of swarm `swarm` carry the end of its id: the start of two made together is the same. */
@@ -145,7 +148,7 @@ export class Repo {
 		for (const name of ["origin/HEAD", "origin/main", "origin/master"]) {
 			const main = await this.find(`refs/remotes/${name}`);
 			if (main === undefined) continue;
-			const stat = await this.git(this.top, "diff", "--numstat", `${main}...${sha}`);
+			const stat = await this.git(this.top, "--no-replace-objects", "diff", "--numstat", `${main}...${sha}`);
 			// A binary file has "-" for both.
 			return (stat.match(/^\d+\t\d+/gm) ?? []).flatMap((line) => line.split("\t")).reduce((n, one) => n + +one, 0);
 		}
@@ -300,14 +303,15 @@ export class Repo {
 	/**
 	 * Runs `commands` with `shell` at commit `sha` in a clean worktree removed after them, up to the first that fails. The top
 	 * `node_modules` is copied in, so checks need no install. A command that changes the checkout fails the check, as
-	 * the next one would test something else.
+	 * the next one would test something else. `stage`: in a repository of its own instead of a worktree.
 	 */
-	async check(swarm: string, sha: string, commands: readonly string[], shell: Shell) {
-		const name = `_check-${uuidv7()}`;
+	async check(swarm: string, sha: string, commands: readonly string[], shell: Shell, stage = false) {
+		const name = `${stage ? STAGE : "_check-"}${uuidv7()}`;
 		const path = `${await this.folder(swarm)}/${name}`;
 		checking.add(name);
 		try {
-			await this.git(this.main, "worktree", "add", "--detach", path, sha);
+			if (stage) await this.clean(path, sha);
+			else await this.git(this.main, "worktree", "add", "--detach", path, sha);
 			for (const from of new Set([this.top, this.main])) {
 				if (!(await this.exists(`${from}/node_modules`)) || (await this.exists(`${path}/node_modules`))) continue;
 				const copy = 'if [ "$(uname)" = Darwin ]; then cp -cRP "$1" "$2"; else cp -RP --reflink=auto "$1" "$2"; fi';
@@ -329,16 +333,52 @@ export class Repo {
 			return undefined;
 		} finally {
 			checking.delete(name);
-			await this.lasting().drop(path);
+			await (stage ? this.lasting().removeClean(path) : this.lasting().drop(path));
 		}
 	}
 
-	/** Removes check worktrees a restart left behind. */
+	/**
+	 * Makes a repository at `path` with commit `sha` checked out and nothing else of this one: git checks each object it
+	 * takes over, and the hooks, settings and replacements here don't reach it. Its origin is where a push goes now.
+	 */
+	private async clean(path: string, sha: string): Promise<void> {
+		const addresses = await this.addresses(this.main);
+		const format = sha.length === 64 ? "sha256" : "sha1";
+		await this.git(this.main, "init", "-q", "--template=", `--object-format=${format}`, path);
+		await this.git(path, "config", "core.hooksPath", "/dev/null");
+		await this.git(path, "remote", "add", "origin", addresses[0]!);
+		for (const address of addresses) await this.git(path, "config", "--add", "remote.origin.pushurl", address);
+		const fetch = [
+			"git",
+			"-c",
+			"protocol.version=2",
+			"fetch",
+			"-q",
+			"--no-tags",
+			"--no-auto-maintenance",
+			"--update-shallow",
+			this.main,
+			sha,
+		];
+		const { code, all } = await run(this.env, fetch, path, COPY_TIMEOUT_S, this.context);
+		if (code !== 0) throw new Error(`Couldn't take over commit ${sha}: ${all.trim().slice(-OUTPUT_TAIL)}`);
+		await this.git(path, "checkout", "-q", "--detach", sha);
+	}
+
+	private async removeClean(path: string): Promise<void> {
+		const removed = await this.env.remove(path, { recursive: true, force: true }, this.context);
+		if (!removed.ok) throw removed.error;
+	}
+
+	/** Removes check worktrees, and repositories of stages, a restart left behind. */
 	async dropChecks(swarm: string): Promise<void> {
 		const listed = await this.env.listDir(await this.folder(swarm), this.context);
 		if (!listed.ok) throw listed.error;
-		for (const { name, path } of listed.value)
-			if (name.startsWith("_check-") && !checking.has(name)) await this.drop(path);
+		for (const { name, path } of listed.value) {
+			if (checking.has(name)) continue;
+			if (name.startsWith("_check-")) await this.drop(path);
+			else if (name.startsWith(STAGE)) await this.removeClean(path);
+		}
 	}
 
 	/**

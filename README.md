@@ -55,15 +55,20 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - A swarm has at most five open changes. Each goes on by itself, so one that is stuck holds up only those that wait for
   it. Its folder can be another repository than the session's.
 - The stages go in their order, each for the newest commit. A new commit begins at the first again, and an approval
-  counts only for the commit it named.
+  counts only for the commit, the repository, the push address and the commands it showed.
 - A stage is for the maker, a judge, the coordinator or anyone. The judge is a verifier of the plan who submitted no
   commit of the change, nor the same commit in another one. Agents can neither approve a stage nor accept a workflow.
 - After two failed commits a person has to say go on, then two more are allowed. Until then no agent can drop the change,
   and no other change takes a commit that failed there, or one built on it. A rewritten commit is another one to git, so
   that way round stays open.
-- Commands run as in a check, each with the stage's time limit. Heavy ones run one at a time on this Pi: through the Lane
+- Commands run in a repository made for that one stage, each with the stage's time limit. It has the commit with its
+  history, a copy of `node_modules`, and as `origin` the address a push goes to. The hooks, settings, other branches and
+  replaced objects of your repository are not in it. Your own git settings hold, for signing in.
+- Git runs no hooks in a stage. What a hook checked before a push has to be a stage of its own, and files of Git LFS need
+  their own `git lfs push` among the commands.
+- Heavy ones run one at a time on this Pi: through the Lane
   plugin where the agent has its tool, otherwise by Swarm, which knows only its own heavy commands.
-- A checklist is the agent's word. And an agent with `bash` can push without the plugin: only credentials it doesn't
+- What you approved is what Swarm runs. But a checklist is the agent's word, and an agent with `bash` can push without the plugin: only credentials it doesn't
   have, or a rule of the git host, stop that.
 - No stage goes on while the plan isn't approved, and the swarm isn't finished while a change is open.
 

@@ -83,3 +83,24 @@ it("ends a heavy command when the worker that runs it is killed outright", async
 		rmSync(dir, { recursive: true });
 	}
 });
+
+it("keeps git's hooks off in a stage, also where a command turns them on, and other settings of the environment", async () => {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-shell-")));
+	const calls: { command: string; timeout: number }[] = [];
+	const api = {
+		executeTool: async (_name: string, args: { command: string; timeout: number }) => {
+			calls.push(args);
+			return { taskId: 1, isError: false, diagnostics: [], structuredOutput: { exitCode: 0, output: "" } };
+		},
+	} as unknown as Api;
+	const command = `git init -q; mkdir on; printf '#!/bin/sh\\ntouch ran\\n' > on/post-commit; chmod +x on/post-commit
+git config core.hooksPath on; git commit -q --allow-empty -m x; git log -1 --format=%an; ls`;
+	await agentShell(api, context, { stage: true })(command, dir);
+	const env = {
+		...process.env,
+		...{ GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "Ann" },
+		...{ GIT_CONFIG_KEY_1: "user.email", GIT_CONFIG_VALUE_1: "a@example.com" },
+	};
+	assert.equal(execFileSync("bash", ["-c", calls[0]!.command], { env, encoding: "utf8" }), "Ann\non\n");
+	rmSync(dir, { recursive: true });
+});

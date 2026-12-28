@@ -141,7 +141,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 				"Reads the workflow changes go through and this swarm's changes, in the order to work on them. With `propose`, " +
 				"proposes a new version of a workflow, which a person accepts or declines on the board: end your turn then. A " +
 				"stage has a name; by: maker (who submitted the commit), judge (a verifier who submitted none of the change), " +
-				"coordinator or anyone; items to answer, or commands that must exit 0 in a clean checkout of the commit; heavy: " +
+				"coordinator or anyone; items to answer, or commands that must exit 0 in a clean repository with only the commit and its history, where git runs no hooks; heavy: " +
 				"true for commands that run alone; minutes for each command; approval: true when a person must approve the " +
 				"commit first; waits: true on the first stage that must not begin before the changes it comes after are done, " +
 				"such as the push; onFail: fix (needs a new commit) or retry (the same commit may try again).",
@@ -251,15 +251,22 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 						async (run, held) => {
 							const repo = await Repo.at(envOf(api), held, folder);
 							const shell = agentShell(api, held, {
+								stage: true,
 								...(minutes === undefined ? {} : { timeout: minutes * 60 }),
 								...(heavy ? { heavy: lane ? "lane" : "own" } : {}),
 							});
 							// Before each command: one that ran may have changed where a push goes.
-							const failed = await repo.check(shortId(swarm), commit, commands, async (command, at) => {
-								const target = { folder, pushes: await repo.pushes(at), commands };
-								await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
-								return shell(command, at);
-							});
+							const failed = await repo.check(
+								shortId(swarm),
+								commit,
+								commands,
+								async (command, at) => {
+									const target = { folder, pushes: await repo.pushes(at), commands };
+									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
+									return shell(command, at);
+								},
+								true,
+							);
 							const passed = { command: commands.join("\n"), exitCode: 0, output: "" };
 							const result = { pass: failed === undefined, ...(failed ?? passed) };
 							// They ran, so it is recorded, also when the swarm was stopped at that moment.

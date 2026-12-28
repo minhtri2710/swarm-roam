@@ -1,7 +1,16 @@
 // The git parts on real repositories in temporary folders.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, it } from "node:test";
@@ -305,4 +314,48 @@ it("finds which commits another one is built on, whatever a replacement says", a
 	assert.deepEqual(await repo.contained(on, [failed, beside, "0".repeat(40)]), [failed]);
 	assert.deepEqual(await repo.contained(beside, [failed]), []);
 	git(dir, "replace", "-d", on);
+});
+
+it("runs a stage's commands in a repository of its own: without the agent's hooks, settings and replacements", async () => {
+	const temp = (name: string) => {
+		const made = realpathSync(mkdtempSync(join(tmpdir(), name)));
+		dirs.push(made);
+		return made;
+	};
+	const [remote, other] = [temp("swarm remote "), temp("swarm other ")];
+	for (const bare of [remote, other]) git(bare, "init", "--bare", "-b", "main");
+	git(dir, "remote", "add", "origin", remote);
+	git(dir, "push", "-q", "origin", `${base}:refs/heads/main`);
+	const sha = commit(dir, "a.txt", "broken\n");
+	git(dir, "reset", "-q", "--hard", base);
+	const fine = commit(dir, "a.txt", "fine\n");
+	git(dir, "replace", sha, fine);
+	const ran = join(dir, "ran");
+	for (const hook of ["post-checkout", "pre-push", "reference-transaction"])
+		writeFileSync(join(dir, ".git/hooks", hook), `#!/bin/sh\necho ${hook} >> '${ran}'\n`, { mode: 0o755 });
+	const seen: string[] = [];
+	const stage = (...commands: string[]) =>
+		repo.check(
+			"s1",
+			sha,
+			commands,
+			async (command, at) => {
+				seen.push(...(await repo.pushes(at)));
+				// What changes in the agent's repository now is too late.
+				git(dir, "config", `url.${other}.pushInsteadOf`, remote);
+				return shell(command, at);
+			},
+			true,
+		);
+	writeFileSync(ran, "");
+	assert.equal(await stage("grep broken a.txt", "git push -q origin HEAD:main"), undefined);
+	assert.deepEqual([git(remote, "rev-parse", "main"), git(other, "for-each-ref")], [sha, ""]);
+	assert.equal(readFileSync(ran, "utf8"), "");
+	assert.deepEqual(seen, [remote, remote]);
+	assert.match((await stage("echo two > a.txt"))!.output, /changed the checkout/);
+	const folder = join(dir, ".pi/worktrees/swarm-s1");
+	assert.deepEqual(readdirSync(folder), []);
+	mkdirSync(join(folder, "_stage-left/.git"), { recursive: true });
+	await repo.dropChecks("s1");
+	assert.deepEqual(readdirSync(folder), []);
 });

@@ -21,18 +21,23 @@ const WATCHER =
 	'(kill -0 "$PPID" && (while kill -0 "$PPID" && kill -0 "$$"; do sleep 1; done; kill -0 "$PPID" || ' +
 	'kill -9 -- "-$$") &) </dev/null >/dev/null 2>&1\n';
 
-type How = { readonly timeout?: number; readonly heavy?: "own" | "lane" | undefined };
+/** Before a stage's command: git runs no hook, whatever the command or the person's own settings say, and replaces nothing. */
+const NO_HOOKS =
+	"n=$((GIT_CONFIG_COUNT)); export GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_COUNT=$((n + 1)) " +
+	'"GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"; unset n\n';
+
+type How = { readonly timeout?: number; readonly heavy?: "own" | "lane" | undefined; readonly stage?: boolean };
 
 /** The agent's bash as a `Shell`; it throws where bash did not run the command, which says nothing about the commit. */
 export const agentShell =
 	(
 		api: Pick<ToolExecutionApi, "executeTool">,
 		context: Context,
-		{ timeout = CHECK_TIMEOUT_S, heavy }: How = {},
+		{ timeout = CHECK_TIMEOUT_S, heavy, stage = false }: How = {},
 	): Shell =>
 	async (command, folder) => {
 		const watcher = heavy === "own" ? WATCHER : "";
-		const args = { command: `${watcher}cd ${quoted(folder)} || exit\n${command}`, timeout };
+		const args = { command: `${watcher}${stage ? NO_HOOKS : ""}cd ${quoted(folder)} || exit\n${command}`, timeout };
 		const { structuredOutput, diagnostics } = await api.executeTool(heavy === "lane" ? LANE : "bash", args, context);
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };
