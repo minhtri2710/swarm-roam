@@ -410,6 +410,25 @@ it("lets no stage go on while the swarm is stopped", async () => {
 	assert.equal(await answers(swarm, "Self-check", "ann", "narrow", "a1a1a1a"), true);
 });
 
+it("takes the approvals of stages that have not run back when a person stops the swarm, and no passed check", async () => {
+	const swarm = await pushing("Stop");
+	const approval = async () => ({ ...PUSH(), ...(await lastSeen(swarm)), decision: "approved" as const });
+	const first = await approval();
+	await as(boss, swarm, (decide, ctx) => decide.decideStage(first, ctx));
+	const needs = async () => (await flowOf(swarm)).changes[0]!.needs;
+	assert.equal(await needs(), "stage");
+	await as(boss, swarm, (decide, ctx) => decide.stop({ conversations: [] }, ctx).catch(() => {}));
+	await as(boss, swarm, (decide, ctx) => decide.approve({ revision: 2 }, ctx));
+	assert.equal(await needs(), "approval");
+	const doing = { ...PUSH(), caller: caller("ann") };
+	await agents(swarm, (work, ctx) =>
+		assert.rejects(work.begin({ run: "r1", doing, target: TARGET }, ctx), /waits for a person's approval/),
+	);
+	const again = await approval();
+	await as(boss, swarm, (decide, ctx) => decide.decideStage(again, ctx));
+	assert.equal(await needs(), "stage");
+});
+
 it("takes no judge but a verifier of the plan", async () => {
 	const swarm = await working("Judges");
 	await submit(swarm, "a1a1a1a");

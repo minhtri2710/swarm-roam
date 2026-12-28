@@ -414,6 +414,8 @@ export default defineFacet((host, facet) => {
 							ruled(() => unfinishedOnly(before));
 							const revision = before.revision + 1;
 							await unstopped.put({ id, stop: { swarm: thing, workspace, revision } }, root);
+							// Before the stop is saved: a server that ends in between must leave no approval that counts.
+							await flow.stop(root);
 							const saved = await change(root, (now) => {
 								unfinishedOnly(now);
 								if (now.revision !== before.revision) return undefined;

@@ -117,12 +117,13 @@ export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage):
 export const sameTarget = (a: Target, b: Target) =>
 	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
 
-/** Where open change `change` stands; undefined: every stage passed. */
+/** Where open change `change` stands; undefined: every stage passed. Approvals up to evidence `stopped` don't count. */
 export function standing(
 	changes: readonly Change[],
 	change: Change,
 	stages: readonly Stage[],
 	evidence: readonly Evidence[],
+	stopped = 0,
 ): Standing | undefined {
 	const commit = change.commits.at(-1)?.sha;
 	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit" };
@@ -141,8 +142,8 @@ export function standing(
 			return failed.size < 2 ? "fix" : "decision";
 		}
 		if (stage.waits && blockers(changes, change).length > 0) return "changes";
-		const approves = ({ kind, target }: Evidence) =>
-			kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
+		const approves = ({ n, kind, target }: Evidence) =>
+			n > stopped && kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
 		if (stage.approval && !here.some(approves)) return "approval";
 		return "stage";
 	};

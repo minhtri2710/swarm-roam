@@ -79,7 +79,7 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 	const view = (change: Change): ChangeView => {
 		const stages = stagesOf(workflows, change);
 		const evidence = evidenceOf(flow, change.n);
-		const now = change.status === "open" ? standing(changes, change, stages, evidence) : undefined;
+		const now = change.status === "open" ? standing(changes, change, stages, evidence, flow.stopped) : undefined;
 		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
 		return {
 			...change,
@@ -190,7 +190,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		next.changes = next.changes.map((other) => (other.n === one.n ? one : other));
 	};
 	const standingOf = (next: Flow, one: Change) =>
-		standing(next.changes, one, stagesOf(store.workflows.value, one), evidenceOf(next, one.n));
+		standing(next.changes, one, stagesOf(store.workflows.value, one), evidenceOf(next, one.n), next.stopped);
 	const add = (next: Flow, one: Omit<Evidence, "n" | "at">) => {
 		next.evidence.push({ ...one, n: (next.evidence.at(-1)?.n ?? 0) + 1, at: Date.now() });
 		const now = changeOf(next.changes, one.change);
@@ -242,6 +242,12 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 
 	return {
 		openChanges: () => stored.value.value.changes.filter(({ status }) => status === "open").map(({ n }) => n),
+		/** Takes the approvals of stages back that have not run. */
+		stop: (ctx: Call) =>
+			change((next) => {
+				const last = next.evidence.at(-1);
+				if (last !== undefined) next.stopped = last.n;
+			}, ctx),
 		members: {
 			flow: () =>
 				self.derive([stored.value, store.workflows, rows], ([flow, workflows, runs]) =>

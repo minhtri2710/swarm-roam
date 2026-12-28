@@ -239,6 +239,8 @@ export const Flow = obj({
 	evidence: arr(Evidence),
 	begun: arr(obj({ run: RunId, ...DOING, by: str() })),
 	notices: NOTICES,
+	/** The number of the last evidence when a person last stopped the swarm: approvals up to it no longer count. */
+	stopped: opt(int()),
 });
 export type Flow = Static<typeof Flow>;
 
