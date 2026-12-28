@@ -8,14 +8,18 @@ export const CHECK_TIMEOUT_S = 600;
 /** The Lane plugin's tool, which runs a command with bash once no other heavy one runs on the machine. */
 export const LANE = "beowulf__lane__tools__run";
 
-/** Runs a command in a folder. `code` is null when it ran out of time. */
-export type Shell = (command: string, folder: string) => Promise<{ code: number | null; output: string }>;
+/** Runs a command in a folder. `code` is null when it ran out of time. `began`: a file made right before it starts. */
+export type Shell = (
+	command: string,
+	folder: string,
+	began?: string,
+) => Promise<{ code: number | null; output: string }>;
 
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
- * Before a command that holds the heavy line: bash leads a process group of its own, so a worker killed outright leaves
- * it running, and its place in the line is free. This kills the group then. As the Lane plugin does it.
+ * Before a stage's command or a heavy one: bash leads a process group of its own, so a worker killed outright leaves it
+ * running, and its place in the line is free. This kills the group then. As the Lane plugin does it.
  */
 const WATCHER =
 	'(kill -0 "$PPID" && (while kill -0 "$PPID" && kill -0 "$$"; do sleep 1; done; kill -0 "$PPID" || ' +
@@ -35,9 +39,11 @@ export const agentShell =
 		context: Context,
 		{ timeout = CHECK_TIMEOUT_S, heavy, stage = false }: How = {},
 	): Shell =>
-	async (command, folder) => {
-		const watcher = heavy === "own" ? WATCHER : "";
-		const args = { command: `${watcher}${stage ? NO_HOOKS : ""}cd ${quoted(folder)} || exit\n${command}`, timeout };
+	async (command, folder, began) => {
+		const watcher = heavy === "own" || (stage && heavy !== "lane") ? WATCHER : "";
+		const mark = began === undefined ? "" : `: > ${quoted(began)}\n`;
+		const run = `cd ${quoted(folder)} || exit\n${command}`;
+		const args = { command: `${watcher}${stage ? NO_HOOKS : ""}${mark}${run}`, timeout };
 		const { structuredOutput, diagnostics } = await api.executeTool(heavy === "lane" ? LANE : "bash", args, context);
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };

@@ -7,6 +7,7 @@ import {
 	COORDINATOR,
 	type Commit,
 	type Evidence,
+	type Flow,
 	MAX_OPEN_CHANGES,
 	type Stage,
 	type Target,
@@ -21,7 +22,12 @@ export type Caller = { readonly name: string; readonly conversation: Conversatio
  * after. `approval`: a person's. `stage`: whoever does the stage.
  */
 export type Need = "commit" | "fix" | "decision" | "changes" | "approval" | "stage";
-export type Standing = { readonly at: number; readonly stage: Stage; readonly needs: Need };
+export type Standing = {
+	readonly at: number;
+	readonly stage: Stage;
+	readonly needs: Need;
+	readonly mayHaveRun: boolean;
+};
 
 const isOpen = ({ status }: Change) => status === "open";
 const short = (sha: string) => sha.slice(0, 7);
@@ -117,37 +123,42 @@ export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage):
 export const sameTarget = (a: Target, b: Target) =>
 	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
 
-/** Where open change `change` stands; undefined: every stage passed. Approvals up to evidence `stopped` don't count. */
+/** Where open change `change` stands; undefined: every stage passed. Approvals up to evidence `stopped`
+ * don't count. `lost`: runs that began and are gone without a result. */
 export function standing(
 	changes: readonly Change[],
 	change: Change,
 	stages: readonly Stage[],
 	evidence: readonly Evidence[],
 	stopped = 0,
+	lost: Flow["begun"] = [],
 ): Standing | undefined {
 	const commit = change.commits.at(-1)?.sha;
-	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit" };
+	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit", mayHaveRun: false };
 	const of = (name: string) => evidence.filter((one) => one.commit === commit && one.stage === name);
 	const at = stages.findIndex(({ name }) => !of(name).some(({ kind, pass }) => kind === "result" && pass));
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
+	const cut = lost.find((one) => one.change === change.n && one.commit === commit && one.stage === stage.name);
+	const since = Math.max(stopped, cut?.n ?? 0);
 	const fixes = (one: Evidence) =>
 		one.kind === "result" && !one.pass && stages.find(({ name }) => name === one.stage)?.onFail === "fix";
 	const needs = (): Need => {
 		if (here.some(({ kind }) => kind === "sentBack")) return "fix";
 		if (here.some(fixes)) {
-			const since = Math.max(0, ...evidence.filter(({ kind }) => kind === "goOn").map(({ n }) => n));
-			const failed = new Set(evidence.filter((one) => one.n > since && fixes(one)).map((one) => one.commit));
+			const last = Math.max(0, ...evidence.filter(({ kind }) => kind === "goOn").map(({ n }) => n));
+			const failed = new Set(evidence.filter((one) => one.n > last && fixes(one)).map((one) => one.commit));
 			return failed.size < 2 ? "fix" : "decision";
 		}
 		if (stage.waits && blockers(changes, change).length > 0) return "changes";
 		const approves = ({ n, kind, target }: Evidence) =>
-			n > stopped && kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
-		if (stage.approval && !here.some(approves)) return "approval";
+			n > since && kind === "approved" && target !== undefined && sameTarget(target, targetOf(change, stage));
+		if ((stage.approval || cut !== undefined) && !here.some(approves)) return "approval";
 		return "stage";
 	};
-	return { at, stage, needs: needs() };
+	const waits = needs();
+	return { at, stage, needs: waits, mayHaveRun: cut !== undefined && waits === "approval" };
 }
 
 /** `change` with `commit` as its newest. */
@@ -191,6 +202,10 @@ export function mayDo(
 	if (now === undefined) throw new Error(`Change ${n} passed every stage`);
 	const { stage, needs } = now;
 	if (stage.name !== name) throw new Error(`Change ${n} is at stage ${stage.name}, not at ${name}`);
+	if (now.mayHaveRun)
+		throw new Error(
+			`Stage ${name} of change ${n} may have run already: a person decides on the board whether it runs again`,
+		);
 	if (needs !== "stage") throw new Error(`Change ${n} ${NEEDS[needs]}`);
 	const own = (one: Commit) => one.conversation === caller.conversation || one.by === caller.name;
 	if (stage.by === "maker" && commits.at(-1)!.conversation !== caller.conversation)

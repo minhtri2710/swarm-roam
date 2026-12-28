@@ -74,12 +74,19 @@ function stagesOf(workflows: readonly Workflow[], { n, workflow, version }: Chan
 	return found.stages;
 }
 
+/** The runs that began and are gone without a result, besides `own`. */
+const lostOf = ({ begun }: Flow, swarm: string, runs: readonly RunRow[], own?: string) =>
+	begun.filter(({ run }) => run !== own && !runs.some((one) => one.swarm === swarm && one.run === run));
+
 function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs: readonly RunRow[]): FlowView {
 	const { changes } = flow;
 	const view = (change: Change): ChangeView => {
 		const stages = stagesOf(workflows, change);
 		const evidence = evidenceOf(flow, change.n);
-		const now = change.status === "open" ? standing(changes, change, stages, evidence, flow.stopped) : undefined;
+		const now =
+			change.status === "open"
+				? standing(changes, change, stages, evidence, flow.stopped, lostOf(flow, swarm, runs))
+				: undefined;
 		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
 		return {
 			...change,
@@ -87,6 +94,7 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 			evidence,
 			blockers: change.status === "open" ? blockers(changes, change) : [],
 			...(now === undefined ? {} : { at: now.at, needs: now.needs }),
+			...(now?.mayHaveRun ? { mayHaveRun: true } : {}),
 			...(run === undefined ? {} : { run }),
 		};
 	};
@@ -189,8 +197,15 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 	const put = (next: Flow, one: Change) => {
 		next.changes = next.changes.map((other) => (other.n === one.n ? one : other));
 	};
-	const standingOf = (next: Flow, one: Change) =>
-		standing(next.changes, one, stagesOf(store.workflows.value, one), evidenceOf(next, one.n), next.stopped);
+	const standingOf = (next: Flow, one: Change, own?: string) =>
+		standing(
+			next.changes,
+			one,
+			stagesOf(store.workflows.value, one),
+			evidenceOf(next, one.n),
+			next.stopped,
+			lostOf(next, thing, rows.value, own),
+		);
 	const add = (next: Flow, one: Omit<Evidence, "n" | "at">) => {
 		next.evidence.push({ ...one, n: (next.evidence.at(-1)?.n ?? 0) + 1, at: Date.now() });
 		const now = changeOf(next.changes, one.change);
@@ -215,12 +230,12 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		}
 	};
 	/** The stage, once it is its turn and the caller's. */
-	const allowed = (next: Flow, { change: n, stage, commit, caller }: Doing) => {
+	const allowed = (next: Flow, { change: n, stage, commit, caller }: Doing, run?: string) => {
 		running();
 		const one = changeOf(next.changes, n);
 		notFailed(next, n, [commit]);
 		const verifier = swarm().members.some(({ name, verifier }) => name === caller.name && verifier);
-		return mayDo(one, standingOf(next, one), stage, commit, { ...caller, verifier }, next.changes);
+		return mayDo(one, standingOf(next, one, run), stage, commit, { ...caller, verifier }, next.changes);
 	};
 	const drop = (next: Flow, n: number) => {
 		unfinished();
@@ -233,8 +248,8 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					waits.map((one) => one.n),
 				);
 	};
-	const commands = (next: Flow, doing: Doing) => {
-		const stage = allowed(next, doing);
+	const commands = (next: Flow, doing: Doing, run?: string) => {
+		const stage = allowed(next, doing, run);
 		const { commands, name } = stage;
 		if (commands === undefined) throw new Error(`Stage ${name} has no commands: answer its items`);
 		return stage;
@@ -370,7 +385,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			},
 			begin: async ({ run, doing, target }: { run: string; doing: Doing; target: Target }, ctx: Call) => {
 				await change((next) => {
-					const stage = commands(next, doing);
+					const stage = commands(next, doing, run);
 					if (!sameTarget(target, targetOf(changeOf(next.changes, doing.change), stage)))
 						throw new Error(
 							`Change ${doing.change} would push to ${target.pushes.join(", ")} now, not where it did when its commit was submitted: put that back, or make a new commit, an empty one will do`,
@@ -379,7 +394,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					// One left of a run that was cut off gives no result any more.
 					next.begun = [
 						...next.begun.filter((one) => one.change !== doing.change),
-						{ run, ...what, by: caller.name },
+						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0 },
 					];
 				}, ctx);
 				return null;
@@ -396,8 +411,20 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					if (begun === undefined)
 						throw new Error("These commands began under no stage that still waits for them");
 					next.begun = next.begun.filter((one) => one !== begun);
-					const { run: _, ...what } = begun;
+					const { run: _, n: __, ...what } = begun;
 					add(next, { ...what, kind: "result", ...result });
+				}, ctx);
+				return null;
+			},
+			cut: async ({ run, began }: { run: string; began: boolean }, ctx: Call) => {
+				await change((next) => {
+					const begun = next.begun.find((one) => one.run === run);
+					if (begun === undefined) return;
+					const stages = stagesOf(store.workflows.value, next.changes.find(({ n }) => n === begun.change)!);
+					const at = stages.findIndex(({ name }) => name === begun.stage);
+					// A check that was ended may just run again; what comes with the push or after it may have done its work.
+					const acts = stages[at]!.approval || stages.slice(0, at + 1).some(({ waits }) => waits);
+					if (!began || !acts) next.begun = next.begun.filter((one) => one !== begun);
 				}, ctx);
 				return null;
 			},

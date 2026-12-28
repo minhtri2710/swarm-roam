@@ -47,42 +47,46 @@ it("takes an exit code and a timeout as the command's result, and refuses the re
 	await assert.rejects(answering({ ...error("switched off"), durationMs: 3 })("x", "/"), /switched off/);
 });
 
-it("ends a heavy command when the worker that runs it is killed outright", async () => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-shell-")));
-	const calls: { command: string; timeout: number }[] = [];
-	const api = {
-		executeTool: async (_name: string, args: { command: string; timeout: number }) => {
-			calls.push(args);
-			return { taskId: 1, isError: false, diagnostics: [], structuredOutput: { exitCode: 0, output: "" } };
-		},
-	} as unknown as Api;
-	await agentShell(api, context, { heavy: "own" })("echo $$ > pid; sleep 60; true", dir);
-	// As Pi's bash tool: bash leads a process group of its own.
-	const start =
-		'require("node:child_process").spawn("bash", ["-c", process.argv[1]], { detached: true, stdio: "ignore" }); setInterval(() => {}, 1000);';
-	const worker = spawn(process.execPath, ["-e", start, calls[0]!.command], { stdio: "ignore" });
-	const wait = () => new Promise((done) => setTimeout(done, 100));
-	const pid = join(dir, "pid");
-	for (let i = 0; i < 50 && !(existsSync(pid) && readFileSync(pid, "utf8").endsWith("\n")); i++) await wait();
-	const bash = Number(readFileSync(pid, "utf8"));
-	const alive = () => {
+for (const [what, how] of [
+	["a heavy command", { heavy: "own" }],
+	["a stage's command", { stage: true }],
+] as const)
+	it(`ends ${what} when the worker that runs it is killed outright`, async () => {
+		const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-shell-")));
+		const calls: { command: string; timeout: number }[] = [];
+		const api = {
+			executeTool: async (_name: string, args: { command: string; timeout: number }) => {
+				calls.push(args);
+				return { taskId: 1, isError: false, diagnostics: [], structuredOutput: { exitCode: 0, output: "" } };
+			},
+		} as unknown as Api;
+		await agentShell(api, context, how)("echo $$ > pid; sleep 60; true", dir);
+		// As Pi's bash tool: bash leads a process group of its own.
+		const start =
+			'require("node:child_process").spawn("bash", ["-c", process.argv[1]], { detached: true, stdio: "ignore" }); setInterval(() => {}, 1000);';
+		const worker = spawn(process.execPath, ["-e", start, calls[0]!.command], { stdio: "ignore" });
+		const wait = () => new Promise((done) => setTimeout(done, 100));
+		const pid = join(dir, "pid");
+		for (let i = 0; i < 50 && !(existsSync(pid) && readFileSync(pid, "utf8").endsWith("\n")); i++) await wait();
+		const bash = Number(readFileSync(pid, "utf8"));
+		const alive = () => {
+			try {
+				return process.kill(-bash, 0);
+			} catch {
+				return false;
+			}
+		};
 		try {
-			return process.kill(-bash, 0);
-		} catch {
-			return false;
+			assert.equal(alive(), true);
+			worker.kill("SIGKILL");
+			for (let i = 0; i < 50 && alive(); i++) await wait();
+			assert.equal(alive(), false);
+		} finally {
+			if (alive()) process.kill(-bash, "SIGKILL");
+			worker.kill("SIGKILL");
+			rmSync(dir, { recursive: true });
 		}
-	};
-	try {
-		assert.equal(alive(), true);
-		worker.kill("SIGKILL");
-		for (let i = 0; i < 50 && alive(); i++) await wait();
-		assert.equal(alive(), false);
-	} finally {
-		if (alive()) process.kill(-bash, "SIGKILL");
-		worker.kill("SIGKILL");
-		rmSync(dir, { recursive: true });
-	}
-});
+	});
 
 it("keeps git's hooks off in a stage, also where a command turns them on, and other settings of the environment", async () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-shell-")));

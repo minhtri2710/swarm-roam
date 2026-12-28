@@ -233,11 +233,11 @@ export type Evidence = Static<typeof Evidence>;
 const RunId = str({ min: 1, max: 64 });
 const DOING = { change: int(), stage: str(), commit: str() };
 const NOTICES = arr(obj({ id: str(), text: str() }));
-/** `begun`: the stages whose commands began and gave no result yet; `notices`: what the coordinator was told last. */
+/** `begun`: the stages whose commands began and gave no result yet, and the last evidence then; `notices`: what the coordinator was told last. */
 export const Flow = obj({
 	changes: arr(Change),
 	evidence: arr(Evidence),
-	begun: arr(obj({ run: RunId, ...DOING, by: str() })),
+	begun: arr(obj({ run: RunId, ...DOING, by: str(), n: int() })),
 	notices: NOTICES,
 	/** The number of the last evidence when a person last stopped the swarm: approvals up to it no longer count. */
 	stopped: opt(int()),
@@ -256,6 +256,8 @@ export const ChangeView = obj({
 	evidence: arr(Evidence),
 	at: opt(int()),
 	needs: opt(oneOf("commit", "fix", "decision", "changes", "approval", "stage")),
+	/** Its commands began, and nobody knows how that ended: only a person's new approval lets them run again. */
+	mayHaveRun: opt(bool()),
 	blockers: arr(int()),
 	run: opt(RunRow),
 });
@@ -379,6 +381,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				begin: method(obj({ run: RunId, doing: Doing, target: Target })),
 				/** The result of a run that `begin` allowed. */
 				ran: method(obj({ run: RunId, result: Ran })),
+				/** That run ended without one; `began`: false where none of its commands can have started. */
+				cut: method(obj({ run: RunId, began: bool() })),
 			},
 		})
 		.changeTick("read", { gives: ["swarm", "flow"] })
@@ -406,6 +410,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				"ready",
 				"begin",
 				"ran",
+				"cut",
 			],
 		}),
 );

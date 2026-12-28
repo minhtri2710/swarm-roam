@@ -386,9 +386,7 @@ it("records only commands that were allowed to begin, and their result once", as
 	const doing = { ...PUSH(), caller: caller("ann") };
 	await agents(swarm, async (work, ctx) => {
 		await assert.rejects(work.ran({ run: "never", result }, ctx), /began under no stage/);
-		await work.begin({ run: "r1", doing, target: TARGET }, ctx);
 		await work.begin({ run: "r2", doing, target: TARGET }, ctx);
-		await assert.rejects(work.ran({ run: "r1", result }, ctx), /began under no stage/);
 		await work.ran({ run: "r2", result: { ...result, pass: false, exitCode: 1 } }, ctx);
 		await assert.rejects(work.ran({ run: "r2", result }, ctx), /began under no stage/);
 		await work.begin({ run: "r3", doing, target: TARGET }, ctx);
@@ -427,6 +425,40 @@ it("takes the approvals of stages that have not run back when a person stops the
 	const again = await approval();
 	await as(boss, swarm, (decide, ctx) => decide.decideStage(again, ctx));
 	assert.equal(await needs(), "stage");
+});
+
+it("lets only a person run a stage again whose commands began and gave no result", async () => {
+	const swarm = await pushing("Cut off");
+	const approve = async () => {
+		const approval = { ...PUSH(), ...(await lastSeen(swarm)), decision: "approved" as const };
+		await as(boss, swarm, (decide, ctx) => decide.decideStage(approval, ctx));
+	};
+	const now = async () => {
+		const { needs, mayHaveRun = false } = (await flowOf(swarm)).changes[0]!;
+		return [needs, mayHaveRun];
+	};
+	const doing = { ...PUSH(), caller: caller("ann") };
+	const begin = (run: string) => agents(swarm, (work, ctx) => work.begin({ run, doing, target: TARGET }, ctx));
+	await approve();
+	await begin("r1");
+	// The next command of the same run.
+	await begin("r1");
+	assert.deepEqual(await now(), ["approval", true]);
+	await assert.rejects(begin("r2"), /may have run already.*a person/);
+	await agents(swarm, (work, ctx) => assert.rejects(work.ready(doing, ctx), /may have run already/));
+	await approve();
+	assert.deepEqual(await now(), ["stage", false]);
+	await begin("r2");
+	// Known not to have begun: nothing to ask.
+	await agents(swarm, (work, ctx) => work.cut({ run: "r2", began: false }, ctx));
+	assert.deepEqual(await now(), ["stage", false]);
+	// A push that was ended may have gone through.
+	await begin("r3");
+	await agents(swarm, (work, ctx) => work.cut({ run: "r3", began: true }, ctx));
+	assert.deepEqual(await now(), ["approval", true]);
+	const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+	await agents(swarm, (work, ctx) => work.ran({ run: "r3", result }, ctx));
+	assert.equal((await flowOf(swarm)).changes[0]!.status, "done");
 });
 
 it("takes no judge but a verifier of the plan", async () => {

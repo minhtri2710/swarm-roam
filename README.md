@@ -64,6 +64,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - Commands run in a repository made for that one stage, each with the stage's time limit. It has the commit with its
   history, a copy of `node_modules`, and as `origin` the address a push goes to. The hooks, settings, other branches and
   replaced objects of your repository are not in it. Your own git settings hold, for signing in.
+- When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
+  may have run, and only your approval lets it run again: Swarm never repeats a push by itself.
 - Git runs no hooks in a stage. What a hook checked before a push has to be a stage of its own, and files of Git LFS need
   their own `git lfs push` among the commands.
 - Heavy ones run one at a time on this Pi: through the Lane

@@ -320,7 +320,7 @@ export class Repo {
 				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${all.slice(-OUTPUT_TAIL)}`);
 			}
 			for (const command of commands) {
-				const ran = await shell(command, `${path}/${this.prefix}`);
+				const ran = await shell(command, `${path}/${this.prefix}`, stage ? `${path}/.git/swarm-began` : undefined);
 				const failed = { command, exitCode: ran.code, output: ran.output.trim().slice(-OUTPUT_TAIL) };
 				if (ran.code !== 0) return failed;
 				const changed = await this.git(

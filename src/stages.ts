@@ -1,6 +1,7 @@
 // The tools for changes and their workflow, and how a stage's commands wait for their turn.
 import {
 	arr,
+	BACKGROUND_CONTEXT,
 	bool,
 	type Context,
 	described,
@@ -111,6 +112,16 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 	const envOf = ({ env }: ToolExecutionApi) => {
 		if (env === undefined) throw invalid("args", "You work in no folder, so you can't reach a git repository");
 		return env;
+	};
+	/** Says that `run` gave no result, and whether a command of it began. Unsaid, it counts as one that may have run. */
+	const ended = async (api: ToolExecutionApi, swarm: SwarmId, run: string, mark: string) => {
+		const say = async () => {
+			const there = await envOf(api).exists(mark, BACKGROUND_CONTEXT);
+			const began = !there.ok || there.value;
+			await work(swarm, BACKGROUND_CONTEXT, (to, ctx) => to.cut({ run, began }, ctx));
+		};
+		// The link may be down, and the call must end.
+		await Promise.race([say().catch(() => {}), sleep(5_000, BACKGROUND_CONTEXT)]);
 	};
 	/** Where a change's repository stays when the worktree it was opened from goes. */
 	const lastingFolder = async (api: ToolExecutionApi, context: Context, folder?: string) => {
@@ -260,10 +271,13 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								shortId(swarm),
 								commit,
 								commands,
-								async (command, at) => {
+								async (command, at, began) => {
 									const target = { folder, pushes: await repo.pushes(at), commands };
 									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
-									return shell(command, at);
+									return shell(command, at, began).catch(async (error) => {
+										await ended(api, swarm, run, began!);
+										throw error;
+									});
 								},
 								true,
 							);
