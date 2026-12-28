@@ -77,7 +77,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   plugin where the agent has its tool, otherwise by Swarm, which knows only its own heavy commands.
 - What you approved is what Swarm runs. But a checklist is the agent's word, and an agent with `bash` can push without the plugin: only credentials it doesn't
   have, or a rule of the git host, stop that.
-- **Stop members** also takes back your approvals of stages that have not run. Passed checks of the same commit stay.
+- **Stop members** also takes back your approvals of stages that have not run, and so does the approval of a changed
+  plan. Passed checks of the same commit stay.
 - No stage goes on while the plan isn't approved, and the swarm isn't finished while a change is open.
 
 ## The rules

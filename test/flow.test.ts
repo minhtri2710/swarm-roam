@@ -427,6 +427,19 @@ it("takes the approvals of stages that have not run back when a person stops the
 	assert.equal(await needs(), "stage");
 });
 
+it("takes the approvals of stages that have not run back when a changed plan is approved", async () => {
+	const swarm = await pushing("Replanned");
+	const approval = { ...PUSH(), ...(await lastSeen(swarm)), decision: "approved" as const };
+	await as(boss, swarm, (decide, ctx) => decide.decideStage(approval, ctx));
+	await agents(swarm, (work, ctx) => work.plan({ ...PLAN, goal: "Ship more" }, ctx));
+	await as(boss, swarm, (decide, ctx) => decide.approve({ revision: 2 }, ctx));
+	const [one] = (await flowOf(swarm)).changes;
+	assert.deepEqual(
+		[one!.needs, one!.evidence.filter(({ kind, pass }) => kind === "result" && pass).length],
+		["approval", 2],
+	);
+});
+
 it("lets only a person run a stage again whose commands began and gave no result", async () => {
 	const swarm = await pushing("Cut off");
 	const approve = async () => {

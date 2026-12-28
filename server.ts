@@ -341,6 +341,11 @@ export default defineFacet((host, facet) => {
 						// Before the entry: a press that approves nothing must leave none.
 						if (!ruled(() => waits(state.value.value))) return false;
 						await untold.put({ id, approval: { swarm: thing, workspace, revision } }, ctx);
+						// Before the plan is approved: what was approved under another one must not count under it.
+						await flow.stop(ctx).catch(async (error) => {
+							await drop();
+							throw error;
+						});
 						const saved = await change(ctx, (now) => {
 							if (!waits(now)) return false;
 							text = approvedText(now);
@@ -443,6 +448,8 @@ export default defineFacet((host, facet) => {
 				},
 				planAuto: async (plan, ctx) => {
 					const alone = await control(ctx, (root) => startsAlone(workspace, thing, root));
+					// As when a person approves the changed plan.
+					if (alone) await flow.stop(ctx);
 					await change(ctx, (now) => {
 						(alone ? reviseAuto : revise)(now, plan);
 						if (now.approved) post(now, COORDINATOR, [], ALONE);
