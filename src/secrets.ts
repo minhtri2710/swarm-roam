@@ -5,10 +5,25 @@ const ALONE = [
 	/\b(?:AKIA|ASIA)[A-Z\d]{16}\b/g,
 	/\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*/g,
 	/(?<=:\/\/)[^/\s@:]*:[^/\s@]+(?=@)/g,
+	/(?<=\bhttps?:\/\/)[^/\s@:]{16,}(?=@)/gi,
 	/(?<=\bauthorization: *(?:basic|bearer|token) +)[^\s"']+/gi,
+	/(?<=\bauthorization: *)(?!(?:basic|bearer|token|digest|negotiate)\b)[^\s"'$*]{6,}/gi,
+	/(?<=(?:^|\s)-(?:u|-user)[ =]["']?[^\s"':]+:)(?!\d+(?:\s|$))[^\s"'$*]+/g,
+	/(?<=\b(?:mysql|mariadb)[\w-]*\s(?:[^\n;|&]*\s)?-p)[^\s"'$*]+/g,
+	/(?<=(?:^|\s)--?(?:[a-z-]*-)?(?:token|secret|password|passwd|api-?key|access-?key) +["']?)(?![$*-])[^\s"']+/gi,
 ];
-/** A value given to such a name, unless it is a variable's. */
-const NAMED = /((?:token|secret|password|passwd|api[-_]?key|access[-_]?key)["']? *[=:] *["']?)(?![$*])[^\s"',;]{6,}/gi;
+const NAMES = "(?:token|secret|password|passwd|pwd|api[-_]?key|access[-_]?key)";
+/** No variable's value, path or call. */
+const VALUE = "(?![$*/]|[\\w.]+\\()[^\\s\"',;]{6,}";
+/** A value given to such a name. After a space only one with a digit: other words are prose. */
+const NAMED = [
+	new RegExp(`(${NAMES}(?:=["']?|%3D|["']? *[=:] *["']))${VALUE}`, "gi"),
+	new RegExp(`(${NAMES} *[=:] *)(?=[^\\s"',;]*\\d)${VALUE}`, "gi"),
+	new RegExp(`(\\b[A-Z_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY) +)(?=[^\\s"',;]*\\d)${VALUE}`, "g"),
+];
 
 export const blanked = (text: string): string =>
-	ALONE.reduce((left, shape) => left.replace(shape, "***"), text).replace(NAMED, "$1***");
+	NAMED.reduce(
+		(left, shape) => left.replace(shape, "$1***"),
+		ALONE.reduce((left, shape) => left.replace(shape, "***"), text),
+	);
