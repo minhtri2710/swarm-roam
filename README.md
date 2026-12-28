@@ -57,7 +57,7 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - The stages go in their order, each for the newest commit. A new commit begins at the first again, and an approval
   counts only for the commit it named.
 - A stage is for the maker, a judge, the coordinator or anyone. The judge is a verifier of the plan who submitted no
-  commit of the change. Agents can neither approve a stage nor accept a workflow.
+  commit of the change, nor the same commit in another one. Agents can neither approve a stage nor accept a workflow.
 - After two failed commits a person has to say go on, then two more are allowed. Until then no agent can drop the change,
   and no other change takes a commit that failed there, or one built on it. A rewritten commit is another one to git, so
   that way round stays open.

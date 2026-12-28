@@ -305,6 +305,15 @@ it("lets no agent get round a person's decision after two failed commits", async
 	await submit(swarm, "a5", 2, "ann", ["a1", "a2"]);
 });
 
+it("takes no judge who submitted the same commit in another change", async () => {
+	const swarm = await working("Both");
+	await another(swarm);
+	await submit(swarm, "d1d1d1d", 2, "vera");
+	await submit(swarm, "d1d1d1d");
+	await answers(swarm, "Self-check", "ann", "narrow", "d1d1d1d");
+	await assert.rejects(answers(swarm, "Judge", "vera", "one change", "d1d1d1d"), /another verifier must judge it/);
+});
+
 it("takes a decision only on the evidence the person saw", async () => {
 	const swarm = await pushing("Evidence");
 	const seen = await lastSeen(swarm);

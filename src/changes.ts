@@ -176,8 +176,15 @@ function sameCommit({ n, commits }: Change, commit: string): void {
 		throw new Error(`Change ${n} is at ${short(newest)} now, not at ${short(commit)}`);
 }
 
-/** Refuses `caller` to do stage `name` of `change` at `commit`, unless it is that stage's turn and theirs. */
-export function mayDo(change: Change, now: Standing | undefined, name: string, commit: string, caller: Caller): Stage {
+/** Refuses `caller` to do stage `name` of `change` at `commit`, unless it is that stage's turn and theirs. `changes`: all of the swarm. */
+export function mayDo(
+	change: Change,
+	now: Standing | undefined,
+	name: string,
+	commit: string,
+	caller: Caller,
+	changes: readonly Change[] = [],
+): Stage {
 	const { n, commits } = change;
 	sameCommit(change, commit);
 	if (now === undefined) throw new Error(`Change ${n} passed every stage`);
@@ -189,8 +196,9 @@ export function mayDo(change: Change, now: Standing | undefined, name: string, c
 		throw new Error(`Stage ${name} is for ${commits.at(-1)!.by}, who submitted the commit`);
 	if (stage.by === "judge" && !caller.verifier)
 		throw new Error(`Stage ${name} is for a verifier of the approved plan`);
-	if (stage.by === "judge" && commits.some(own))
-		throw new Error(`${caller.name} submitted a commit of change ${n}, so another verifier must judge it`);
+	const same = changes.flatMap((other) => other.commits.filter(({ sha }) => sha === commit));
+	if (stage.by === "judge" && [...commits, ...same].some(own))
+		throw new Error(`${caller.name} submitted this commit or one of change ${n}, so another verifier must judge it`);
 	if (stage.by === "coordinator" && caller.name !== COORDINATOR)
 		throw new Error(`Stage ${name} is for the coordinator`);
 	return stage;

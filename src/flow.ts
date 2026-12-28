@@ -220,7 +220,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		const one = changeOf(next.changes, n);
 		notFailed(next, n, [commit]);
 		const verifier = swarm().members.some(({ name, verifier }) => name === caller.name && verifier);
-		return mayDo(one, standingOf(next, one), stage, commit, { ...caller, verifier });
+		return mayDo(one, standingOf(next, one), stage, commit, { ...caller, verifier }, next.changes);
 	};
 	const drop = (next: Flow, n: number) => {
 		unfinished();
