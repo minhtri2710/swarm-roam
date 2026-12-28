@@ -250,3 +250,87 @@ it("decides nothing by a press meant for the button that was there, whatever mov
 	await press();
 	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 });
+
+/** The card on a phone with room above it, and what moves it up by a line of 24 pixels, as an answer below it does. */
+async function onPhone() {
+	const from = await opened();
+	await from.page.setViewport({ width: 380, height: 800, phone: true });
+	const root = document.querySelector<HTMLElement>("#root")!;
+	let above = 450;
+	const line = (by = 24) => {
+		above -= by;
+		root.style.paddingTop = `${above}px`;
+	};
+	line(0);
+	await settled();
+	const named = (name: string) => from.page.screen.getByRole("button", { name });
+	const press = async () => {
+		await from.page.user.mouse.down();
+		await from.page.user.mouse.up();
+	};
+	return { ...from, line, press, open: named("Open the board"), approve: named("Approve and start") };
+}
+
+for (const every of [300, 600])
+	it(`approves within a second of taps while a line comes below it every ${every} ms`, async () => {
+		const { page: at, line, press, approve, request } = await onPhone();
+		const lines = setInterval(line, every);
+		try {
+			await wait(1000);
+			const start = performance.now();
+			while (approves(at) === 0 && performance.now() - start < 4000) {
+				await at.user.mouse.move(approve);
+				await press();
+				await wait(400);
+			}
+			const took = Math.round(performance.now() - start);
+			assert.ok(approves(at) === 1 && took < 1500, `${approves(at)} approved after ${took} ms`);
+		} finally {
+			clearInterval(lines);
+		}
+		await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+	});
+
+it("decides nothing by a tap on Open the board as a line moves Approve there", async () => {
+	const { page: at, line, press, open, approve, request } = await onPhone();
+	for (const after of [0, 100, 200]) {
+		await at.user.mouse.move(open);
+		line(approve.getBoundingClientRect().top - open.getBoundingClientRect().top);
+		await wait(after);
+		await press();
+		await settled();
+		assert.deepEqual([approves(at), await endOf(request)], [0, "open"], `${after} ms after the line`);
+	}
+});
+
+it("decides nothing by more presses after one on Open the board, whenever Approve comes there", async () => {
+	const { page: at, line, press, open, approve, request } = await onPhone();
+	await at.user.mouse.move(open);
+	const first = performance.now();
+	await press();
+	line(approve.getBoundingClientRect().top - open.getBoundingClientRect().top);
+	for (const then of [450, 700]) {
+		await wait(first + then - performance.now());
+		await press();
+	}
+	await settled();
+	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
+	await press();
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+});
+
+for (const gap of [100, 250, 400])
+	it(`decides nothing by a double tap on Open the board just after a line moved Approve there, ${gap} ms apart`, async () => {
+		const { page: at, line, press, open, approve, request } = await onPhone();
+		await at.user.mouse.move(open);
+		line(approve.getBoundingClientRect().top - open.getBoundingClientRect().top);
+		await wait(150);
+		const first = performance.now();
+		await press();
+		await wait(first + gap - performance.now());
+		await press();
+		await settled();
+		assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
+		await press();
+		await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+	});

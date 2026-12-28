@@ -42,36 +42,49 @@ function useTooSoon(offer: string) {
 	return (event: { readonly timeStamp: number }) => event.timeStamp - changed.current < CALM_MS;
 }
 
-/** How often the card notes where its buttons are, and how far from one a press may still have been meant for it. */
+/** How often the card notes where its buttons are, and how many notes it keeps: about the time a person takes to aim. */
 const NOTE_MS = 100;
+const NOTES = 4;
+
+/** How near to a press that was not taken another one is its second. */
 const NEAR_PX = 16;
 
 /**
- * Whether another button was where a press of the pointer lands, up to `CALM_MS` before: the page moved (the board
- * opened beside the chat, the window changed its size), and the press was meant for that one.
+ * Whether a press of the pointer was meant for another button of the card: one was pressed less than `CALM_MS` before (a
+ * double press, and the board opened beside the chat moved the buttons), or one was just now where the press lands. It
+ * looks back no longer than that: an answer being written below moves the card up line by line. The second press of one
+ * not taken is not taken either.
  */
 function useSlid() {
 	const buttons = useRef<HTMLDivElement>(null);
 	const places = useRef<(readonly [Element, DOMRect])[][]>([]);
+	const last = useRef<{ readonly button: Element; readonly at: number }>(undefined);
+	const refused = useRef<{ readonly x: number; readonly y: number; readonly at: number }>(undefined);
 	useEffect(() => {
 		const note = () => {
 			const now = [...(buttons.current?.children ?? [])].map((one) => [one, one.getBoundingClientRect()] as const);
-			places.current = [...places.current.slice(-CALM_MS / NOTE_MS), now];
+			places.current = [...places.current.slice(1 - NOTES), now];
 		};
 		note();
 		const timer = setInterval(note, NOTE_MS);
 		return () => clearInterval(timer);
 	}, []);
-	const slid = ({ detail, clientX: x, clientY: y, currentTarget }: MouseEvent<HTMLElement>) => {
-		const within = (at: DOMRect, by: number) =>
-			x >= at.left - by && x <= at.right + by && y >= at.top - by && y <= at.bottom + by;
+	const slid = ({ detail, clientX: x, clientY: y, currentTarget: button, timeStamp: at }: MouseEvent<HTMLElement>) => {
 		// The keyboard's press has no place, and its focus stays on the button.
 		if (detail === 0) return false;
-		return places.current.some(
-			(then) =>
-				!then.some(([one, at]) => one === currentTarget && within(at, 0)) &&
-				then.some(([one, at]) => one !== currentTarget && within(at, NEAR_PX)),
+		const before = last.current;
+		if (before !== undefined && before.button !== button && at - before.at < CALM_MS) return true;
+		const not = refused.current;
+		if (not !== undefined && at - not.at < CALM_MS && Math.hypot(x - not.x, y - not.y) < NEAR_PX) return true;
+		const other = places.current.some((then) =>
+			then.some(
+				([one, { left, right, top, bottom }]) =>
+					one !== button && x >= left && x <= right && y >= top && y <= bottom,
+			),
 		);
+		if (other) refused.current = { x, y, at };
+		else last.current = { button, at };
+		return other;
 	};
 	return { buttons, slid };
 }
