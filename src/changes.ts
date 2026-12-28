@@ -15,7 +15,7 @@ import {
 	type Target,
 	type Workflow,
 } from "../contract.ts";
-import { isOneLine } from "./lines.ts";
+import { isOneLine, unseen } from "./lines.ts";
 import { quoted } from "./prompts.ts";
 import { blanked } from "./secrets.ts";
 
@@ -48,27 +48,36 @@ export function oneLine(what: string, text: string): void {
 	if (!isOneLine(text)) throw new Error(`${what} must be one line, without control characters`);
 }
 
+/** Refuses a name with a character in it that nobody sees. */
+export function plainName(what: string, text: string): void {
+	const found = unseen(text);
+	if (found !== undefined) throw new Error(`${what} must be one line that shows all it has, but has ${found} in it`);
+}
+
 /** Refuses stages that could never be passed, or that would leave out a rule without saying so. */
 export function checkStages(stages: readonly Stage[]): void {
 	const names = new Set<string>();
 	for (const { name, items, commands, heavy, minutes, branch } of stages) {
-		oneLine("The name of a stage", name);
-		for (const item of items ?? []) oneLine(`An item of stage ${name}`, item);
+		plainName("The name of a stage", name);
+		for (const item of items ?? []) oneLine(`An item of stage ${quoted(name)}`, item);
 		if (commands?.some((command) => !isOneLine(command.replace(/[\n\t]/g, ""))))
-			throw new Error(`A command of stage ${name} has control characters in it: only line breaks and tabs may be`);
-		if (names.has(name)) throw new Error(`Stage ${name} is named twice`);
+			throw new Error(
+				`A command of stage ${quoted(name)} has control characters in it: only line breaks and tabs may be`,
+			);
+		if (names.has(name)) throw new Error(`Stage ${quoted(name)} is named twice`);
 		names.add(name);
 		if ((items === undefined) === (commands === undefined))
-			throw new Error(`Stage ${name} needs either items or commands`);
+			throw new Error(`Stage ${quoted(name)} needs either items or commands`);
 		if (commands?.some((command) => blanked(command) !== command))
 			throw new Error(
-				`A command of stage ${name} seems to have a secret in it, which everyone who reads the workflow would see: use an environment variable`,
+				`A command of stage ${quoted(name)} seems to have a secret in it, which everyone who reads the workflow would see: use an environment variable`,
 			);
-		if (items !== undefined && new Set(items).size < items.length) throw new Error(`Stage ${name} has an item twice`);
+		if (items !== undefined && new Set(items).size < items.length)
+			throw new Error(`Stage ${quoted(name)} has an item twice`);
 		if (commands === undefined && (heavy || minutes !== undefined || branch !== undefined))
-			throw new Error(`Stage ${name} runs no commands, so heavy, minutes and branch say nothing`);
+			throw new Error(`Stage ${quoted(name)} runs no commands, so heavy, minutes and branch say nothing`);
 		if (branch !== undefined && !/^(?!.*(?:\.\.|\/\/|\.lock$))\w[\w./-]*$/.test(branch))
-			throw new Error(`Stage ${name} needs the plain name of a branch, such as main`);
+			throw new Error(`Stage ${quoted(name)} needs the plain name of a branch, such as main`);
 	}
 	if (!stages.some(({ waits }) => waits))
 		throw new Error("One stage needs waits: true, the one no change may enter before those it comes after are done");
@@ -81,7 +90,7 @@ export function accepted(workflows: readonly Workflow[], name?: string): Workflo
 	if (names.length === 0) throw new Error("No workflow is accepted yet: propose one, and a person accepts it");
 	const chosen = name ?? names[0]!;
 	if (!names.includes(chosen) || (name === undefined && names.length > 1))
-		throw new Error(`Name one of the accepted workflows: ${names.join(", ")}`);
+		throw new Error(`Name one of the accepted workflows: ${names.map((one) => quoted(one)).join(", ")}`);
 	return all.filter((one) => one.name === chosen).reduce((a, b) => (b.version > a.version ? b : a));
 }
 
@@ -122,7 +131,7 @@ export function opened(
 ): Change {
 	if (changes.filter(isOpen).length >= MAX_OPEN_CHANGES)
 		throw new Error(`${MAX_OPEN_CHANGES} changes are open, the most a swarm may have: finish or drop one first`);
-	oneLine("The title of a change", title);
+	plainName("The title of a change", title);
 	oneLine("The folder of a change", folder);
 	const n = Math.max(0, ...changes.map((change) => change.n)) + 1;
 	const change: Change = {
@@ -386,33 +395,33 @@ export function mayDo(
 	sameCommit(change, commit);
 	if (now === undefined) throw new Error(`Change ${n} passed every stage`);
 	const { stage, needs } = now;
-	if (stage.name !== name) throw new Error(`Change ${n} is at stage ${stage.name}, not at ${name}`);
+	if (stage.name !== name) throw new Error(`Change ${n} is at stage ${quoted(stage.name)}, not at ${quoted(name)}`);
 	if (now.mayHaveRun)
 		throw new Error(
-			`Stage ${name} of change ${n} may have run already: ${now.lost.map(lostText).join("; ")}. On the board a person decides whether it runs again. That decides on what is named here too`,
+			`Stage ${quoted(name)} of change ${n} may have run already: ${now.lost.map(lostText).join("; ")}. On the board a person decides whether it runs again. That decides on what is named here too`,
 		);
 	if (needs !== "stage") throw new Error(`Change ${n} ${NEEDS[needs]}`);
 	const own = (one: Commit) => one.conversation === caller.conversation || one.by === caller.name;
 	if (stage.by === "maker" && commits.at(-1)!.conversation !== caller.conversation)
-		throw new Error(`Stage ${name} is for ${commits.at(-1)!.by}, who submitted the commit`);
+		throw new Error(`Stage ${quoted(name)} is for ${commits.at(-1)!.by}, who submitted the commit`);
 	if (stage.by === "judge" && !caller.verifier)
-		throw new Error(`Stage ${name} is for a verifier of the approved plan`);
+		throw new Error(`Stage ${quoted(name)} is for a verifier of the approved plan`);
 	const same = changes.flatMap((other) => other.commits.filter(({ sha }) => sha === commit));
 	if (stage.by === "judge" && [...commits, ...same].some(own))
 		throw new Error(`${caller.name} submitted this commit or one of change ${n}, so another verifier must judge it`);
 	if (stage.by === "coordinator" && caller.name !== COORDINATOR)
-		throw new Error(`Stage ${name} is for the coordinator`);
+		throw new Error(`Stage ${quoted(name)} is for the coordinator`);
 	return stage;
 }
 
 /** Whether `answers` pass `stage`. Refuses any that leave an item out, or don't say why one failed or doesn't apply. */
 export function passes({ name, items }: Stage, answers: readonly Answer[]): boolean {
-	if (items === undefined) throw new Error(`Stage ${name} has commands to run, no items to answer`);
+	if (items === undefined) throw new Error(`Stage ${quoted(name)} has commands to run, no items to answer`);
 	for (const item of items)
 		if (answers.filter((one) => one.item === item).length !== 1)
-			throw new Error(`Answer each item of stage ${name} once, in its own words: ${item}`);
+			throw new Error(`Answer each item of stage ${quoted(name)} once, in its own words: ${item}`);
 	const stray = answers.find(({ item }) => !items.includes(item));
-	if (stray !== undefined) throw new Error(`Stage ${name} has no item ${stray.item}`);
+	if (stray !== undefined) throw new Error(`Stage ${quoted(name)} has no item ${stray.item}`);
 	const bare = answers.find(({ answer, note }) => answer !== "pass" && !note?.trim());
 	if (bare !== undefined) throw new Error(`Say in note why it is ${bare.answer}: ${bare.item}`);
 	return answers.every(({ answer }) => answer !== "fail");
@@ -438,7 +447,7 @@ export function mayDecide(
 		now.needs !== (kind === "goOn" ? "decision" : "approval") ||
 		(kind === "arrived" && !arrived)
 	)
-		throw new Error(`Change ${change.n} doesn't wait for that at stage ${name}`);
+		throw new Error(`Change ${change.n} doesn't wait for that at stage ${quoted(name)}`);
 }
 
 /** The open changes in the order they go: those others wait for, then the smallest; none before one it waits for. */

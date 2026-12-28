@@ -339,7 +339,7 @@ it("counts failed commits for the swarm: dropping a change after each leads to a
 	await checked(swarm, "c1", 1, "fail");
 	await giveUp(swarm, 1);
 	assert.equal(await another(swarm), 2);
-	await assert.rejects(submit(swarm, "c1", 2), /c1 failed stage Self-check in change 1/);
+	await assert.rejects(submit(swarm, "c1", 2), /c1 failed stage "Self-check" in change 1/);
 	await submit(swarm, "c2", 2);
 	await checked(swarm, "c2", 2, "fail");
 	assert.equal(await needs(2), "decision");
@@ -1253,7 +1253,13 @@ it("drops a change only as the person saw it", async () => {
 	await fails("e2");
 	const seen = seenOf(await flowOf(swarm), 1);
 	assert.equal(seen.needs, "decision");
-	for (const other of [{ commit: "e1" }, { seen: seen.seen - 1 }, { stage: "Judge" }, { lost: ["r"] }])
+	for (const other of [
+		{ commit: "e1" },
+		{ seen: seen.seen - 1 },
+		{ stage: "Judge" },
+		{ lost: ["r"] },
+		{ needs: "fix" as const },
+	])
 		await stale({ ...seen, ...other });
 	// Another person let it go on meanwhile.
 	const { needs: _, lost: __, ...rest } = seen;
@@ -1303,6 +1309,9 @@ it("hides a kept folder for a person only while its machine is away, and shows i
 	await refused(hide(), "invalid", "changeMoved");
 	await folders((of, ctx) => of.keep({ id: folder.id, why: "away" }, ctx));
 	await refused(hide(other), "invalid", "changeMoved");
+	const reader = await k.person("Rita");
+	readers.add(callerKey(reader));
+	await as(reader, swarm, (decide, ctx) => refused(decide.hideKept({ path }, ctx), "forbidden", "mayNotSend"));
 	assert.deepEqual(await kept(), ["away"]);
 	await hide();
 	assert.equal(await kept(), undefined);
@@ -1312,4 +1321,45 @@ it("hides a kept folder for a person only while its machine is away, and shows i
 	await folders((of, ctx) => of.keep({ id: folder.id, why: "failed" }, ctx));
 	assert.deepEqual(await kept(), ["failed"]);
 	await folders((of, ctx) => of.drop({ id: folder.id }, ctx));
+});
+
+it("takes no invisible character in the name of a workflow, stage or change, says which it is, and takes Vietnamese", async () => {
+	const swarm = await working("Invisible");
+	const asked = { name: "Fine", stages: STAGES, why: "So", by: "coordinator" };
+	const change = { title: "T", folder: "/repo", workflow: "Release", after: [] };
+	const propose = (more: Partial<typeof asked>) =>
+		agents(swarm, (work, ctx) => work.propose({ ...asked, ...more }, ctx));
+	const open = (title: string) => agents(swarm, (work, ctx) => work.openChange({ ...change, title }, ctx));
+	for (const [odd, says] of [
+		["\u200b", /zero-width space \(U\+200B\)/],
+		["\u200d", /zero-width joiner \(U\+200D\)/],
+		["\u2060", /word joiner \(U\+2060\)/],
+		["\u00ad", /soft hyphen \(U\+00AD\)/],
+		["\ufeff", /zero-width no-break space \(U\+FEFF\)/],
+		["\u202e", /changes the direction of text \(U\+202E\)/],
+		["\u{e0041}", /invisible format character \(U\+E0041\)/],
+		["\n", /line break \(U\+000A\)/],
+	] as const) {
+		const text = `Rel${odd}ease`;
+		await assert.rejects(propose({ name: text }), says);
+		await assert.rejects(propose({ stages: [{ ...STAGES[0]!, name: text }, ...STAGES.slice(1)] }), says);
+		await assert.rejects(open(text), says);
+	}
+	const words = "Kiểm thử trước khi đẩy của Đường";
+	for (const form of ["NFC", "NFD"]) {
+		const text = words.normalize(form);
+		const [first, ...rest] = STAGES;
+		// Items, reasons and commands may have them.
+		const stages = [
+			{ ...first!, name: text, items: ["a\u200bb"] },
+			rest[0]!,
+			{ ...rest[1]!, commands: ["echo a\u200bb"] },
+		];
+		await propose({ name: text, why: "So\u200b", stages });
+		await open(text);
+	}
+	assert.deepEqual(
+		(await flowOf(swarm)).changes.map(({ title }) => title.normalize("NFC")),
+		["Stop button", words, words],
+	);
 });

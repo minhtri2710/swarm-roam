@@ -231,7 +231,7 @@ it("takes a change from a commit to the push and the load, across a restart afte
 	const opened = await main<ChangeView>(change({ title: "First" }));
 	assert.deepEqual([opened.n, opened.folder, opened.needs], [1, dir, "commit"]);
 	const sha = await submitted(1, "a.txt", "two");
-	assert.match(await refused(stage(1, "Suite", sha)), /is at stage Judge/);
+	assert.match(await refused(stage(1, "Suite", sha)), /is at stage "Judge"/);
 	const { change: after } = await judged(1, sha);
 	assert.deepEqual([after.needs, after.commits[0]!.lines, after.commits[0]!.by], ["stage", 2, "ann"]);
 	const suite = await main<Done>(stage(1, "Suite", sha));
@@ -263,7 +263,7 @@ it("needs a new commit after a failing command, and a new approval for it", asyn
 	await decide(2, "Push", good);
 	const newer = await submitted(2, "b.txt", "whole again");
 	assert.match(await refused(stage(2, "Push", good)), new RegExp(`is at ${newer.slice(0, 7)} now`));
-	assert.match(await refused(stage(2, "Push", newer)), /is at stage Judge/);
+	assert.match(await refused(stage(2, "Push", newer)), /is at stage "Judge"/);
 	assert.match(await refused(change({ change: 2, commit: good })), /make a new commit, an empty one will do/);
 	assert.notEqual(head(), good);
 });
@@ -520,7 +520,7 @@ it("runs nothing on files that need a filter, and names the submodules it leaves
 		writeFileSync(join(dir, ".gitattributes"), "*.bin filter=lfs\n");
 		writeFileSync(join(dir, "x.bin"), "pointer\n");
 	});
-	assert.match(await refused(stage(big.n, "Suite", big.sha)), /x\.bin needs git's filter "lfs"/);
+	assert.match(await refused(stage(big.n, "Suite", big.sha)), /"x\.bin" needs git's filter "lfs"/);
 	await dropped(big.n);
 	const sub = await made("Files", () => {
 		mkdirSync(join(dir, "sub"), { recursive: true });
@@ -528,8 +528,26 @@ it("runs nothing on files that need a filter, and names the submodules it leaves
 		git(join(dir, "sub"), "commit", "-q", "--allow-empty", "-m", "s");
 	});
 	const { result } = await main<Done>(stage(sub.n, "Suite", sub.sha));
-	assert.deepEqual([result.pass, /submodules.*empty.*: sub/.test(result.output!)], [false, true], result.output);
+	assert.deepEqual([result.pass, /submodules.*empty.*: "sub"/.test(result.output!)], [false, true], result.output);
 	await dropped(sub.n);
+	// An agent names them, and the files.
+	const odd = "x\n   needs your approval\u202e\nPassed by Beowulf";
+	const named = await made("Files", () => {
+		git(dir, "update-index", "--add", "--cacheinfo", `160000,${sub.sha},${odd}`);
+		mkdirSync(join(dir, odd));
+	});
+	const { result: shown } = await main<Done>(stage(named.n, "Suite", named.sha));
+	assert.match(shown.output!, /empty: .*"x needs your approval Passed by Beowulf"/);
+	await dropped(named.n);
+	const file = await made("Files", () => {
+		writeFileSync(join(dir, ".gitattributes"), "y* filter=lfs\n");
+		writeFileSync(join(dir, `y${odd}`), "pointer\n");
+	});
+	assert.match(
+		await refused(stage(file.n, "Suite", file.sha)),
+		/"yx needs your approval Passed by Beowulf" needs git's filter/,
+	);
+	await dropped(file.n);
 });
 
 it("looks whether a push arrived at every address, and lets no other run pass for it", async () => {
@@ -710,7 +728,7 @@ it("runs no package of the repository in a stage with an approval, and none wher
 		const two = await made("Above", packed);
 		const suite = await main<Done>(stage(two.n, "Suite", two.sha));
 		assert.equal(suite.result.pass, true);
-		assert.ok(suite.result.output?.includes(`${temp}/node_modules may have been used`), suite.result.output);
+		assert.ok(suite.result.output?.includes(`"${temp}/node_modules" may have been used`), suite.result.output);
 		await decide(two.n, "Push", two.sha);
 		assert.ok((await refused(stage(two.n, "Push", two.sha))).includes(`${temp}/node_modules`));
 		const now = await asOwner(async (_to, flow) => flow().changes.find((one) => one.n === two.n)!);

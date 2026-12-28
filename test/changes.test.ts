@@ -83,10 +83,10 @@ describe("the stages of a change", () => {
 		assert.equal(t.where(), "Self-check commit");
 		assert.throws(() => t.does("Self-check", ann, true, "a1"), /has no commit yet/);
 		t.submit("a1");
-		assert.throws(() => t.does("Judge", vera), /is at stage Self-check/);
+		assert.throws(() => t.does("Judge", vera), /is at stage "Self-check", not at "Judge"/);
 		assert.throws(() => t.does("Self-check", vera), /is for ann/);
 		t.does("Self-check", ann);
-		assert.throws(() => t.does("Suite", main), /is at stage Judge/);
+		assert.throws(() => t.does("Suite", main), /is at stage "Judge", not at "Suite"/);
 		assert.throws(() => t.does("Judge", main), /for a verifier/);
 		t.does("Judge", vera);
 		t.does("Suite", main);
@@ -251,7 +251,7 @@ describe("a workflow", () => {
 	it("is refused with stages that can't work", () => {
 		const [self, , suite, push] = STAGES as [Stage, Stage, Stage, Stage];
 		checkStages(STAGES);
-		assert.throws(() => checkStages([push, push]), /named twice/);
+		assert.throws(() => checkStages([push, push]), /Stage "Push" is named twice/);
 		assert.throws(
 			() => checkStages([push, { name: "Empty", by: "anyone", onFail: "fix" }]),
 			/either items or commands/,
@@ -274,7 +274,7 @@ describe("a workflow", () => {
 		assert.throws(() => accepted([v(1, "proposed")]), /No workflow is accepted/);
 		const all = [v(2, "accepted"), v(1, "accepted"), v(3, "proposed"), v(4, "declined")];
 		assert.equal(accepted(all).version, 2);
-		assert.throws(() => accepted([...all, v(1, "accepted", "Docs")]), /Name one of.*Release, Docs/);
+		assert.throws(() => accepted([...all, v(1, "accepted", "Docs")]), /Name one of.*"Release", "Docs"/);
 		assert.equal(accepted([...all, v(1, "accepted", "Docs")], "Docs").name, "Docs");
 		assert.throws(() => accepted(all, "Docs"), /Name one of/);
 	});

@@ -2,6 +2,7 @@
 // (a switch, a subagent's tools, a plugin's beforeTool) holds for them too.
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
+import { quoted as told } from "./prompts.ts";
 
 export const CHECK_TIMEOUT_S = 600;
 
@@ -82,6 +83,6 @@ export const agentShell =
 		// A timeout is an error without a value. The call's duration doesn't tell it: a wait for a person's answer counts.
 		if (/^Command timed out\b/m.test(why)) return { code: null, output: why };
 		throw new Error(
-			`Nothing was recorded: a check runs its commands with your bash tool, which didn't run "${command}": ${why || "no reason given"}`,
+			`Nothing was recorded: a check runs its commands with your bash tool, which didn't run ${told(command, 2_000)}: ${why ? told(why, 2_000) : "no reason given"}`,
 		);
 	};

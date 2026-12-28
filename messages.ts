@@ -145,6 +145,7 @@ export const messages = swarmPlugin.messages({
 				coordinator: "by the coordinator",
 				anyone: "by any agent",
 			})[by],
+		gap: (kind: "tab" | "space" | "blank", count: number) => `[${count} ${kind}${count === 1 ? "" : "s"}]`,
 		stageMinutes: (minutes: number) => `at most ${minutes} min per command`,
 		stageHeavy: "runs alone on this Pi",
 		stageBranch: (branch: string) => `pushes to branch ${branch}`,
@@ -333,6 +334,8 @@ export const messages = swarmPlugin.messages({
 				coordinator: "do agent điều phối làm",
 				anyone: "agent nào làm cũng được",
 			})[by],
+		gap: (kind: "tab" | "space" | "blank", count: number) =>
+			`[${count} ${{ tab: "tab", space: "dấu cách", blank: "ký tự trống" }[kind]}]`,
 		stageMinutes: (minutes: number) => `tối đa ${minutes} phút mỗi lệnh`,
 		stageHeavy: "chạy một mình trên Pi này",
 		stageBranch: (branch: string) => `push vào nhánh ${branch}`,

@@ -5,12 +5,15 @@ import { resolve } from "node:path/posix";
 import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import type { Arrived, GitSettings, Push } from "../contract.ts";
+import { named, quoted } from "./prompts.ts";
 import { blanked } from "./secrets.ts";
 import { onlyWith, type Shell, settingsOf, WATCHER } from "./shell.ts";
 
 const GIT_TIMEOUT_S = 120;
 const COPY_TIMEOUT_S = 600;
 const OUTPUT_TAIL = 2_000;
+/** What git said, on one line: it names files as an agent called them. */
+const told = (all: string) => quoted(all.trim().slice(-OUTPUT_TAIL), OUTPUT_TAIL);
 
 type Ran = { readonly code: number | null; readonly stdout: string; readonly all: string };
 
@@ -216,7 +219,7 @@ export class Repo {
 				30,
 				context,
 			);
-			if (code !== 0) throw new Error(`${folder} is in no git repository`);
+			if (code !== 0) throw new Error(`${named(folder)} is in no git repository`);
 			return stdout.replace(/\n$/, "");
 		};
 		const top = await asked("--show-toplevel");
@@ -241,14 +244,14 @@ export class Repo {
 
 	private async git(dir: string, ...args: string[]): Promise<string> {
 		const { code, stdout, all } = await this.ran(dir, args);
-		if (code !== 0) throw new Error(`git ${args[0]} failed: ${all.trim().slice(-OUTPUT_TAIL)}`);
+		if (code !== 0) throw new Error(`git ${args[0]} failed: ${told(all)}`);
 		return stdout.trim();
 	}
 
 	/** The commit `name` (a SHA, a branch, HEAD) is, read in the agent's checkout. */
 	async commit(name: string): Promise<string> {
 		const found = await this.find(name);
-		if (found === undefined) throw new Error(`No commit ${name}`);
+		if (found === undefined) throw new Error(`No commit ${named(name)}`);
 		return found;
 	}
 
@@ -269,7 +272,7 @@ export class Repo {
 		const none = raw ? 'export GIT_ATTR_SOURCE="$(git hash-object -t tree /dev/null)"\n' : "";
 		const command = ["/bin/sh", "-c", `${WATCHER}${onlyWith(settings)}${none}${script}`, "git", ...args];
 		const { code, stdout, all } = await run(this.env, command, dir, timeout, this.context);
-		if (code !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${blanked(all.trim()).slice(-OUTPUT_TAIL)}`);
+		if (code !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${told(blanked(all))}`);
 		return trim ? stdout.trim() : stdout;
 	}
 
@@ -338,7 +341,7 @@ export class Repo {
 			GIT_TIMEOUT_S,
 			this.context,
 		);
-		if (code !== 0) throw new Error(`Nothing ran: the folder for stages can't be used: ${all.trim()}`);
+		if (code !== 0) throw new Error(`Nothing ran: the folder for stages can't be used: ${told(all)}`);
 		return stdout;
 	}
 
@@ -379,8 +382,8 @@ export class Repo {
 		const { code } = await this.ran(this.main, ["remote", "get-url", "origin"]);
 		throw new Error(
 			code === 0
-				? `The remote "origin" has no main branch here (${this.top}). Run git fetch origin, or push a main branch first`
-				: `${this.top} has no remote named "origin", where changes are pushed to. Add it with git remote add origin <address>, then run git fetch origin`,
+				? `The remote "origin" has no main branch here (${named(this.top)}). Run git fetch origin, or push a main branch first`
+				: `${named(this.top)} has no remote named "origin", where changes are pushed to. Add it with git remote add origin <address>, then run git fetch origin`,
 		);
 	}
 
@@ -450,10 +453,10 @@ export class Repo {
 		}
 		if (held !== undefined) {
 			if (!held.endsWith(`/.pi/worktrees/swarm-${swarm}/${name}`))
-				throw new Error(`Branch ${branch} is checked out in ${held}`);
+				throw new Error(`Branch ${branch} is checked out in ${named(held)}`);
 			return { path: held, created: false, newBranch: false, tip: await this.commit(`refs/heads/${branch}`) };
 		}
-		if (await this.exists(path)) throw new Error(`${path} is in the way: it is no worktree of ${branch}`);
+		if (await this.exists(path)) throw new Error(`${named(path)} is in the way: it is no worktree of ${branch}`);
 		// git makes no branch that is there already, so its answer tells whose the branch is.
 		const newBranch = (await this.ran(this.main, ["branch", "--no-track", branch, from])).code === 0;
 		const tip = newBranch ? from : await this.commit(`refs/heads/${branch}`);
@@ -467,7 +470,7 @@ export class Repo {
 			if (newBranch && (await lasting.checkout(branch)) === undefined)
 				await lasting.ran(this.main, ["update-ref", "-d", `refs/heads/${branch}`, from]);
 			if (own === undefined && (await lasting.exists(path)))
-				throw new Error(`${(error as Error).message}\n${path} stays: it may be someone else's`);
+				throw new Error(`${(error as Error).message}\n${named(path)} stays: it may be someone else's`);
 			throw error;
 		}
 		await lasting.ran(this.main, ["worktree", "unlock", path]);
@@ -492,12 +495,13 @@ export class Repo {
 		const commits: { source: string; sha: string }[] = [];
 		for (const source of sources) {
 			const sha = await this.branch(source);
-			if (sha === undefined) throw new Error(`No branch ${source}`);
+			if (sha === undefined) throw new Error(`No branch ${named(source)}`);
 			commits.push({ source, sha });
 		}
 		const had = await this.branch(branch);
 		const { path, created } = await this.worktree(swarm, "integration", branch, base);
-		if (await this.uncommitted(path)) throw new Error(`${path} has uncommitted files: commit or remove them first`);
+		if (await this.uncommitted(path))
+			throw new Error(`${named(path)} has uncommitted files: commit or remove them first`);
 		const start = await this.git(path, "rev-parse", "HEAD");
 		for (const { source, sha } of commits) {
 			const args = ["merge", "--no-overwrite-ignore", "--no-squash", "--commit", "--no-edit", sha];
@@ -510,7 +514,7 @@ export class Repo {
 				throw error;
 			}
 			await this.lasting().unmerge(path, start, created, had === undefined ? branch : undefined);
-			throw new Error(`${source} doesn't merge, so nothing was merged: ${merged.all.trim().slice(-OUTPUT_TAIL)}`);
+			throw new Error(`${named(source)} doesn't merge, so nothing was merged: ${told(merged.all)}`);
 		}
 		return { path, sha: await this.git(path, "rev-parse", "HEAD") };
 	}
@@ -554,12 +558,12 @@ export class Repo {
 					`${path}/node_modules`,
 				];
 				const { code, all } = await run(this.env, args, path, COPY_TIMEOUT_S, this.context);
-				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${all.slice(-OUTPUT_TAIL)}`);
+				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${told(all)}`);
 			}
 			const above = stage && commands.length > 0 ? await this.above(path) : [];
 			if (above.length > 0 && stage?.packages === undefined)
 				throw new Error(
-					`Nothing ran: a stage with an approval gets no installed packages, but its commands would find those in ${above.join(", ")}`,
+					`Nothing ran: a stage with an approval gets no installed packages, but its commands would find those in ${above.map(named).join(", ")}`,
 				);
 			if (stage?.packages !== undefined) {
 				const how = { script: PACKAGES, timeout: COPY_TIMEOUT_S };
@@ -621,11 +625,12 @@ export class Repo {
 			const [file, , filter] = filters.slice(i, i + 3);
 			if (filter !== "unspecified" && filter !== "unset")
 				throw new Error(
-					`Nothing ran: ${file} needs git's filter "${filter}" (.gitattributes), as files of Git LFS do, and a stage has files only as the commit holds them`,
+					`Nothing ran: ${named(file!)} needs git's filter ${named(filter!)} (.gitattributes), as files of Git LFS do, and a stage has files only as the commit holds them`,
 				);
 		}
 		const other = await this.frozen(path, settings, [], { script: OTHER_CONTENT });
-		if (other !== "") throw new Error(`Nothing ran: git checked ${other} out with other content than the commit has`);
+		if (other !== "")
+			throw new Error(`Nothing ran: git checked ${named(other)} out with other content than the commit has`);
 	}
 
 	/**
@@ -698,14 +703,14 @@ export class Repo {
 			const file = line.slice(2);
 			if (!/^[a-zS] /.test(line) || !(await this.exists(`${path}/${file}`))) continue;
 			if ((await this.git(path, "hash-object", "--", file)) !== (await this.git(path, "rev-parse", `:${file}`)))
-				return `it has changes hidden from git's status: ${file}`;
+				return `it has changes hidden from git's status: ${named(file)}`;
 		}
 		const ignored = (
 			await this.git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 		)
 			.split("\0")
 			.filter((file) => file !== "" && !/(^|\/)node_modules\/?$/.test(file));
-		if (ignored.length > 0) return `it has ignored files: ${ignored.slice(0, 5).join(", ")}`;
+		if (ignored.length > 0) return `it has ignored files: ${ignored.slice(0, 5).map(named).join(", ")}`;
 		const log = await this.git(path, "reflog", "show", "--no-show-signature", "--format=%H%x09%gs", "HEAD");
 		if (log === "") return "its HEAD has no reflog, so commits left behind can't be ruled out";
 		const entries = log.split("\n").map((line) => line.split("\t", 2));
@@ -728,7 +733,7 @@ export class Repo {
 		if (code === 0) return undefined;
 		// Only that lock lets a later cleanup find it.
 		if (lock !== undefined) await lasting.git(this.main, "worktree", "lock", "--reason", lock, path);
-		return `git doesn't remove it: ${all.trim().slice(-OUTPUT_TAIL)}`;
+		return `git doesn't remove it: ${told(all)}`;
 	}
 
 	/** Deletes `branch` when `into` or the main checkout's HEAD has all of it; false: kept. */

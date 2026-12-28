@@ -200,6 +200,30 @@
 	display: block;
 }
 
+.lines > .worded {
+	display: flex;
+}
+
+.worded > :first-child {
+	flex: none;
+}
+
+.own {
+	display: block;
+	flex: 1;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+	padding-inline-start: 0.5ch;
+	border-inline-start: 2px solid var(--semantic-color-border-primary);
+}
+
+.gap {
+	border: 1px dashed currentcolor;
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font-style: italic;
+}
+
 .lines ins {
 	color: var(--semantic-color-text-positive);
 	text-decoration: none;

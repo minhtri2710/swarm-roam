@@ -14,6 +14,9 @@ export const quoted = (words: string, max = 80) => {
 	return JSON.stringify(line.length > max ? `${line.slice(0, max - 1)}…` : line);
 };
 
+/** A path from a commit, whose names an agent chooses. */
+export const named = (path: string) => quoted(path, 300);
+
 /** The coordinator's section, while the session has a swarm that is not finished. */
 export const coordinatorRules = (
 	swarms: readonly { readonly thing: string; readonly now: Pick<SwarmState, "goal" | "approved"> }[],

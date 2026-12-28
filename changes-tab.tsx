@@ -7,7 +7,7 @@ import type { Decide } from "./board.tsx";
 import type { ChangeView, Evidence, FlowView, Stage, Target, Workflow } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { isPush, onlyPush } from "./src/changes.ts";
-import { changedOnly, commandLines, compared, type Line, linesOf, plain } from "./src/lines.ts";
+import { changedOnly, commandLines, compared, gapsIn, type Line, linesOf, plain } from "./src/lines.ts";
 
 const short = (sha: string) => sha.slice(0, 7);
 const needsPerson = ({ needs }: ChangeView) => needs === "approval" || needs === "decision";
@@ -146,9 +146,9 @@ function KeptFolder({
 	const may = hides !== undefined && why === "away";
 	return (
 		<div className={styles.kept}>
-			<code>{path}</code>
+			<code>{plain(path)}</code>
 			<Text>{t("keptWhy", why)}</Text>
-			{may ? <Text>{t("hideSays", path)}</Text> : null}
+			{may ? <Text>{t("hideSays", plain(path))}</Text> : null}
 			<div className={styles.actions} data-swarm-buttons="" ref={place}>
 				{may ? (
 					<>
@@ -557,7 +557,9 @@ function What({
 const Items = ({ items }: { readonly items: readonly string[] }) => (
 	<ul className={styles.list}>
 		{items.map((item) => (
-			<li key={item}>{plain(item)}</li>
+			<li key={item}>
+				<Own text={plain(item)} />
+			</li>
 		))}
 	</ul>
 );
@@ -629,23 +631,45 @@ function Said({
 				<ul className={styles.list}>
 					{answers.map(({ item, answer, note }) => (
 						<li key={item}>
-							{plain(item)}:{" "}
-							{t(answer === "n/a" ? "answerNone" : answer === "pass" ? "answerPass" : "answerFail")}
-							{note === undefined ? "" : ` (${plain(note)})`}
+							<Own
+								text={`${plain(item)}: ${t(answer === "n/a" ? "answerNone" : answer === "pass" ? "answerPass" : "answerFail")}${note === undefined ? "" : ` (${plain(note)})`}`}
+							/>
 						</li>
 					))}
 				</ul>
 			)}
 			{/* What a pass says is only what Swarm notes on it. */}
-			{pass && output ? <Text className={styles.text}>{output}</Text> : null}
+			{pass && output ? <pre className={styles.output}>{output}</pre> : null}
 			{pass || kind !== "result" || answers !== undefined ? null : (
-				<pre className={styles.output}>{[...commandLines([command ?? ""]), output].filter(Boolean).join("\n")}</pre>
+				<>
+					<Lines lines={commandLines([command ?? ""])} />
+					{output ? <pre className={styles.output}>{output}</pre> : null}
+				</>
 			)}
 		</>
 	);
 }
 
-/** A line that wraps goes on under its own text. */
+/** An agent's words, with a line down their side however they wrap, and each long gap in them as a mark. */
+function Own({ text }: { readonly text: string }) {
+	const { t } = useMessages(messages);
+	return (
+		<span className={styles.own}>
+			{gapsIn(text).map((part, index) =>
+				typeof part === "string" ? (
+					part
+				) : (
+					// biome-ignore lint/suspicious/noArrayIndexKey: two gaps may be alike, and none has a state
+					<mark className={styles.gap} key={index}>
+						{t("gap", part.gap, part.count)}
+					</mark>
+				),
+			)}
+		</span>
+	);
+}
+
+/** A line that wraps goes on under its own text. Only an agent's words have a line down their side, no rule has. */
 const Lines = ({
 	lines,
 	marked = false,
@@ -655,12 +679,21 @@ const Lines = ({
 }) => (
 	<pre className={styles.lines}>
 		{lines.map((one, index) => {
-			const { kind, text } = typeof one === "string" ? { kind: "same" as const, text: one } : one;
+			const { kind, text, own }: Omit<Line, "stage"> =
+				typeof one === "string" ? { kind: "same", text: one, own: 2 } : one;
 			const Mark = kind === "added" ? "ins" : kind === "removed" ? "del" : "span";
-			const line = (marked ? { added: "+ ", removed: "− ", same: "  " }[kind] : "") + text;
-			const [before, sign] = /^[+−]? *([•$>] )?/.exec(line)!;
-			// Without a sign it goes further in, or it would look like the next line.
-			const hangs = before.length + (sign === undefined ? 2 : 0);
+			const sign = marked ? { added: "+ ", removed: "− ", same: "  " }[kind] : "";
+			if (own !== undefined)
+				return (
+					// biome-ignore lint/suspicious/noArrayIndexKey: two lines may be alike, and none has a state
+					<Mark className={styles.worded} key={index}>
+						<span>{sign + text.slice(0, own)}</span>
+						<Own text={text.slice(own)} />
+					</Mark>
+				);
+			const line = sign + text;
+			// It goes further in, or it would look like the next line.
+			const hangs = /^[+−]? */.exec(line)![0].length + 2;
 			return (
 				// biome-ignore lint/suspicious/noArrayIndexKey: two lines may be alike, and none has a state
 				<Mark key={index} style={{ paddingInlineStart: `${hangs}ch`, textIndent: `-${hangs}ch` }}>

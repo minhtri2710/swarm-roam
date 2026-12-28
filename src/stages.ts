@@ -38,6 +38,7 @@ import {
 	Workflow,
 } from "../contract.ts";
 import { Repo, shortId } from "./git.ts";
+import { named, quoted } from "./prompts.ts";
 import { agentShell, LANE, markOf } from "./shell.ts";
 
 const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
@@ -293,7 +294,7 @@ export function stageTools(
 						] as const;
 						return invalid(
 							"args",
-							`Stage ${name} may have run, but has not passed. Branch ${branch} there: ${said.flatMap(([what, all]) => (all.length === 0 ? [] : [`${what}: ${all.join(", ")}`])).join("; ")}. On the board a person decides what happens now: end your turn.`,
+							`Stage ${quoted(name)} may have run, but has not passed. Branch ${branch} there: ${said.flatMap(([what, all]) => (all.length === 0 ? [] : [`${what}: ${all.join(", ")}`])).join("; ")}. On the board a person decides what happens now: end your turn.`,
 						);
 					};
 					if (mayHaveRun && branch !== undefined && commit === newest && stages[at!] === stage) {
@@ -384,9 +385,13 @@ export function stageTools(
 							const said =
 								empty.length === 0
 									? []
-									: [`A stage has no submodules, their folders are empty: ${empty.slice(0, 5).join(", ")}`];
+									: [
+											`A stage has no submodules, their folders are empty: ${empty.slice(0, 5).map(named).join(", ")}`,
+										];
 							if (above.length > 0)
-								said.unshift(`Packages from ${above.join(", ")} may have been used, which are not compared`);
+								said.unshift(
+									`Packages from ${above.map(named).join(", ")} may have been used, which are not compared`,
+								);
 							if (failed !== undefined && failed.exitCode !== null) {
 								if (approval && (await repo.installed()))
 									said.unshift(

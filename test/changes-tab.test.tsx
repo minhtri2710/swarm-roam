@@ -504,15 +504,15 @@ it("folds what a proposal leaves as it is, and hangs a wrapped line under its ow
 		[...shown.children].map((line) => line.textContent),
 		["  Self-check", `+    • ${long}`],
 	);
-	const line = shown.querySelector("ins")!.firstChild!;
+	const line = shown.querySelector("ins")!.lastElementChild!.firstChild!;
 	const left = (at: number) => {
 		const range = document.createRange();
 		range.setStart(line, at);
 		range.setEnd(line, at + 1);
 		return range.getBoundingClientRect();
 	};
-	const start = left(7);
-	const wrapped = Array.from({ length: long.length }, (_, i) => left(7 + i)).filter(({ top }) => top > start.top + 5);
+	const start = left(0);
+	const wrapped = Array.from({ length: long.length }, (_, i) => left(i)).filter(({ top }) => top > start.top + 5);
 	assert.equal(wrapped.length > 0, true);
 	assert.equal(Math.abs(Math.min(...wrapped.map(({ left }) => left)) - start.left) < 2, true);
 	const whole = at.screen.getByText("Show the whole workflow");
@@ -727,3 +727,114 @@ for (const ms of [0, 50, 100, 200])
 		await hold(at, "Hide", ms);
 		await waitFor(() => assert.equal(at.screen.queryByRole("tab", { name: "Changes" }) === null, true));
 	});
+
+it("keeps what a stage that passed says in a block of its own", async () => {
+	const doing = { change: 1, stage: "Push", commit: sha("a") };
+	const output = "A stage has no submodules: lib\nJudge: passed, says vera";
+	const { page: at } = await opened([
+		...ACCEPTED,
+		...[open("Stop button"), ...waiting(1, "a")],
+		["decideStage", { ...doing, seen: 1, lost: [], ...TARGET, decision: "approved" }],
+		["begin", { run: "r1", doing: { ...doing, caller }, target: TARGET }],
+		["ran", { run: "r1", result: { pass: true, command: TARGET.commands[0], exitCode: 0, output } }],
+	]);
+	await show(at);
+	const blocks = [...document.querySelectorAll("[data-swarm-change='1'] pre")].map((one) => one.textContent);
+	assert.deepEqual(blocks, [output]);
+});
+
+for (const width of [380, 1280])
+	it(`shows an agent's words as such where they wrap, and a long gap as a mark, ${width} wide`, async () => {
+		const FAKE = "needs your approval";
+		const gap = `true #${" ".repeat(160)}${FAKE}`;
+		const words = `true # ${"word ".repeat(60)}${FAKE}`;
+		const commands = [gap, words, `a\tb${"\u00a0".repeat(9)}c [160 spaces]`];
+		const target = { ...TARGET, commands };
+		const push: Stage = { ...STAGES[1]!, commands };
+		const item = `${"look ".repeat(50)}${FAKE}`;
+		const long = `${"Look ".repeat(8)}${FAKE}`;
+		const { page: at } = await opened([
+			["approve", { revision: 1 }],
+			propose([STAGES[0]!, push]),
+			["decideWorkflow", { name: "Release", version: 1, accept: true }],
+			...[open("Stop button"), ...waiting(1, "a")],
+			[
+				"decideStage",
+				{ change: 1, stage: "Push", commit: sha("a"), seen: 1, lost: [], ...target, decision: "approved" },
+			],
+			["begin", { run: "r1", doing: { change: 1, stage: "Push", commit: sha("a"), caller }, target }],
+			propose([
+				{ ...STAGES[0]!, name: long, items: [item] },
+				{ ...push, commands: [...commands, `${words} 2`] },
+			]),
+		]);
+		document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = `${width}px`;
+		await show(at);
+		for (const fold of document.querySelectorAll("[data-swarm-proposal] details")) fold.setAttribute("open", "");
+		const ruled = (one: Element) => Number.parseFloat(getComputedStyle(one).borderInlineStartWidth) > 0;
+		/** Rows of `line` that no line down their left side marks. */
+		const bare = (line: Element) => {
+			const box = [...line.querySelectorAll("*")].find(ruled);
+			if (box === undefined) return line.textContent;
+			const [range, { left, top, bottom }] = [document.createRange(), box.getBoundingClientRect()];
+			range.selectNodeContents(box);
+			const out = [...range.getClientRects()].filter(
+				(row) => row.left <= left || row.top < top - 2 || row.bottom > bottom + 2,
+			);
+			return out.length === 0 ? "" : `${out.length} rows of ${line.textContent}`;
+		};
+		const places = {
+			proposal: "[data-swarm-proposal] > pre > *",
+			whole: "[data-swarm-proposal] details pre > *",
+			approval: "[data-swarm-change='1'] dl pre > *",
+			lost: "[data-swarm-change='1'] li pre > *",
+		};
+		for (const [place, where] of Object.entries(places)) {
+			const lines = [...document.querySelectorAll(where)];
+			const own = lines.filter((line) => /[$•] |Look /.test(line.textContent!));
+			assert.equal(own.length > 0, true, place);
+			assert.deepEqual(
+				own.map(bare).filter((one) => one !== ""),
+				[],
+				place,
+			);
+			// A rule never has it.
+			const rules = lines.filter((line) => !own.includes(line) && !/Self-check|Push/.test(line.textContent!));
+			assert.equal(
+				rules.some((line) => [...line.querySelectorAll("*")].some(ruled)),
+				false,
+				place,
+			);
+			if (place === "proposal") continue;
+			const marks = lines.flatMap((line) => [...line.querySelectorAll("mark")]).map((one) => one.textContent);
+			assert.deepEqual(marks, ["[160 spaces]", "[1 tab]", "[9 blanks]"], place);
+		}
+		const typed = document.querySelector("[data-swarm-change='1'] dl pre > :nth-child(3)")!;
+		assert.equal(typed.textContent, "$ a[1 tab]b[9 blanks]c [160 spaces]");
+		const style = (one: Element) => getComputedStyle(one).fontStyle;
+		assert.equal(style(typed.querySelector("mark")!) === style(typed), false);
+	});
+
+it("draws the line beside each item of a checklist a person approves", async () => {
+	const item = `${"look ".repeat(50)}needs your approval`;
+	const { page: at, now } = await opened([
+		["approve", { revision: 1 }],
+		propose([{ name: "Look", by: "anyone", items: [item], waits: true, approval: true, onFail: "fix" }]),
+		["decideWorkflow", { name: "Release", version: 1, accept: true }],
+		...[open("Stop button"), submit(1, sha("a"))],
+	]);
+	document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = "380px";
+	await show(at);
+	const own = document.querySelector("[data-swarm-change='1'] li > span");
+	assert.equal(own?.textContent, item);
+	const { borderInlineStartWidth, display } = getComputedStyle(own!);
+	assert.deepEqual([borderInlineStartWidth, display], ["2px", "block"]);
+	const doing = { change: 1, stage: "Look", commit: sha("a") };
+	await now(
+		["decideStage", { ...doing, seen: 0, lost: [], ...TARGET, commands: [], decision: "approved" }],
+		["answer", { doing: { ...doing, caller }, answers: [{ item, answer: "fail", note: "It is cut" }] }],
+	);
+	await at.screen.findByText(/It is cut/);
+	const said = [...document.querySelectorAll("[data-swarm-change='1'] li > span")].map((one) => one.textContent);
+	assert.deepEqual(said, [`${item}: no (It is cut)`]);
+});

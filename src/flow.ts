@@ -50,6 +50,7 @@ import {
 	opened,
 	ordered,
 	passes,
+	plainName,
 	sameTarget,
 	sameWork,
 	standing,
@@ -59,7 +60,7 @@ import {
 	withSettings,
 } from "./changes.ts";
 import { Folders } from "./folders.ts";
-import { decidedText, droppedText, workflowText } from "./prompts.ts";
+import { decidedText, droppedText, quoted, workflowText } from "./prompts.ts";
 import { ruled } from "./ruled.ts";
 import { Runs } from "./runs.ts";
 import { type Told, Workflows } from "./workflows.ts";
@@ -273,7 +274,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				);
 			if (one === sha)
 				throw new Error(
-					`Commit ${commit} failed stage ${failed.stage} in change ${other.n}: it needs a mended one`,
+					`Commit ${commit} failed stage ${quoted(failed.stage)} in change ${other.n}: it needs a mended one`,
 				);
 		}
 	};
@@ -297,7 +298,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		const one = changeOf(next.changes, doing.change);
 		const now = standingOf(next, one);
 		if (!now?.mayHaveRun || now.stage.name !== doing.stage || one.commits.at(-1)!.sha !== doing.commit)
-			throw new Error(`Change ${one.n} doesn't wait for a look at stage ${doing.stage}`);
+			throw new Error(`Change ${one.n} doesn't wait for a look at stage ${quoted(doing.stage)}`);
 		return { one, begun: next.begun.find(({ run }) => run === now.cut!.run)! };
 	};
 	/** Refuses what would go through other git settings than a person approved. The change says so by then. */
@@ -322,7 +323,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 	const commands = (next: Flow, doing: Doing, run?: string) => {
 		const stage = allowed(next, doing, run);
 		const { commands, name } = stage;
-		if (commands === undefined) throw new Error(`Stage ${name} has no commands: answer its items`);
+		if (commands === undefined) throw new Error(`Stage ${quoted(name)} has no commands: answer its items`);
 		const one = changeOf(next.changes, doing.change);
 		const beside = next.begun.find(
 			(begun) =>
@@ -333,7 +334,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		);
 		if (beside !== undefined)
 			throw new Error(
-				`Stage ${beside.stage} runs for the same commit in change ${beside.change} now: wait for that`,
+				`Stage ${quoted(beside.stage)} runs for the same commit in change ${beside.change} now: wait for that`,
 			);
 		return stage;
 	};
@@ -453,7 +454,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			propose: async (proposal: Pick<Workflow, "name" | "stages" | "why"> & { by: string }, ctx: Call) => {
 				ruled(() => {
 					unfinished();
-					oneLine("The name of a workflow", proposal.name);
+					plainName("The name of a workflow", proposal.name);
 					oneLine("The reason", proposal.why);
 					checkStages(proposal.stages);
 				});
@@ -502,7 +503,10 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				await telling((next) => {
 					const now = standingOf(next, changeOf(next.changes, n));
 					if (now?.cut !== undefined)
-						throw invalid("args", `Stage ${now.stage.name} of change ${n} may have run: only a person drops it`);
+						throw invalid(
+							"args",
+							`Stage ${quoted(now.stage.name)} of change ${n} may have run: only a person drops it`,
+						);
 					if (now?.needs === "decision")
 						throw invalid(
 							"args",

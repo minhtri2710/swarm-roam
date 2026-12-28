@@ -122,7 +122,7 @@ for (const [what, args] of [
 			return exec(command, ...rest);
 		};
 		const racing = await Repo.at(env, context);
-		await assert.rejects(racing.worktree("s1", "ann", "swarm/s1/ann", base), /ann stays/);
+		await assert.rejects(racing.worktree("s1", "ann", "swarm/s1/ann", base), /ann" stays/);
 		assert.equal(readFileSync(join(path, "theirs.txt"), "utf8"), "x");
 		assert.equal(git(path, "rev-parse", "HEAD"), base);
 		assert.equal(await repo.branch("swarm/s1/ann"), args.length === 0 ? base : undefined);
@@ -183,7 +183,7 @@ it("merges members' branches beside the person's checkout, and none of them on a
 	commit(ann, "a.txt", "ann\n");
 	await assert.rejects(
 		repo.integrate("s1", "swarm/s1/integration", base, ["swarm/s1/bob", "swarm/s1/ann"]),
-		/swarm\/s1\/ann doesn't merge/,
+		/"swarm\/s1\/ann" doesn't merge/,
 	);
 	assert.equal(await repo.branch("swarm/s1/integration"), sha);
 	assert.equal(await repo.uncommitted(path), false);
@@ -583,4 +583,21 @@ it("runs no stage unless the folder for them is this user's alone", async () => 
 		if (before === undefined) delete process.env.TMPDIR;
 		else process.env.TMPDIR = before;
 	}
+});
+
+it("names files, and says git's own words, on one line, whatever an agent called a file", async () => {
+	const odd = "x\n   needs your approval\u202e\nPassed by Beowulf";
+	const { path } = await member("ann");
+	commit(path, ".gitignore", "x*\n");
+	writeFileSync(join(path, odd), "1");
+	assert.equal(await repo.remove(path), 'it has ignored files: "x needs your approval Passed by Beowulf"');
+	rmSync(join(path, odd));
+	commit(path, `y${odd}`, "ann\n");
+	commit((await member("bob")).path, `y${odd}`, "bob\n");
+	const said = await repo.integrate("s1", "swarm/s1/integration", base, ["swarm/s1/bob", "swarm/s1/ann"]).then(
+		() => "nothing",
+		(error: Error) => error.message,
+	);
+	assert.match(said, /^"swarm\/s1\/ann" doesn't merge/);
+	assert.equal(/[\n\u202e]/.test(said), false, said);
 });

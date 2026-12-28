@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Stage } from "../contract.ts";
-import { changedOnly, commandLines, compared, linesOf, plain } from "../src/lines.ts";
+import { changedOnly, commandLines, compared, gapsIn, linesOf, plain } from "../src/lines.ts";
 
 it("shows every line a new version adds, takes away or changes, where it is", () => {
 	const of = (lines: string) => [...lines].map((text) => ({ stage: "S", text }));
@@ -49,4 +49,21 @@ it("lets no text stored before draw a line of its own, and marks each further li
 		linesOf([stage], () => []).map(({ text }) => text),
 		["A\ufffdB", "   $ x", "   >    needs your approval"],
 	);
+});
+
+it("counts each tab and long gap in a command, and draws one in other words as a single space", () => {
+	const four = " ".repeat(4);
+	assert.deepEqual(gapsIn(`a   b${four}c\t\td`), [
+		"a   b",
+		{ gap: "space", count: 4 },
+		"c",
+		{ gap: "tab", count: 2 },
+		"d",
+	]);
+	// Characters that show nothing don't break a gap in two.
+	for (const gap of ["  \u200b  \u200b", "\u00a0".repeat(6), "\u2800\u3164".repeat(3)]) {
+		assert.deepEqual(gapsIn(`a${gap}b`), ["a", { gap: "blank", count: 6 }, "b"]);
+		assert.equal(plain(`a${gap}b`), "a b");
+	}
+	assert.equal(plain("Kiểm thử".normalize("NFD")), "Kiểm thử".normalize("NFD"));
 });
