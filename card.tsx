@@ -73,13 +73,15 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 			? navigate(links.href({ kind: "thing", workspace, thing: input.swarm }))
 			: side.open(input.swarm);
 	return (
-		<div data-swarm-card="">
+		<div className={styles.card} data-swarm-card="">
 			{swarm === undefined ? (
 				<Text>{t("cardGone")}</Text>
 			) : same ? (
 				<>
 					<Text className={styles.faded}>{t("cardBriefs")}</Text>
-					<ul className={styles.list}>
+					{/* biome-ignore lint/a11y/useSemanticElements: without its dots Safari reads it as no list */}
+					{/* biome-ignore lint/a11y/noRedundantRoles: the same */}
+					<ul className={styles.list} role="list">
 						{swarm.members.map(({ name, brief, verifier, worktree, model, level }) => (
 							<li key={name}>
 								<details>

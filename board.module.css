@@ -124,7 +124,8 @@
 }
 
 .list {
-	padding-inline-start: 1.25rem;
+	padding: 0;
+	list-style: none;
 }
 
 .text {
@@ -179,11 +180,13 @@
 /* The room a finger needs. A name keeps its line's height: the bee beside it opens the same. */
 @media (pointer: coarse) {
 	.board button:not(.opener),
+	.card button,
 	.check {
 		min-block-size: 44px;
 	}
 
-	.board summary {
+	.board summary,
+	.card summary {
 		padding-block: calc((44px - 1lh) / 2);
 	}
 }

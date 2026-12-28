@@ -194,3 +194,25 @@ it("shows what is approved: each member's place, model or level, and whole brief
 	for (const words of ["own branch · hard level", "shared folder · faux-1", "verifier · shared folder"])
 		assert.ok(at.screen.getByText(words), words);
 });
+
+it("gives a finger 44 pixels, and shows the members as a list without dots", async () => {
+	const { page: at } = await opened();
+	const heights = () =>
+		[...document.querySelectorAll("[data-swarm-card] :is(button, summary)")].map((one) =>
+			Math.round(one.getBoundingClientRect().height),
+		);
+	await at.setViewport({ width: 1280, height: 900, phone: false });
+	assert.equal(heights().length, 6);
+	assert.ok(
+		heights().every((height) => height < 44),
+		heights().join(),
+	);
+	await at.setViewport({ width: 390, height: 844, phone: true });
+	assert.ok(
+		heights().every((height) => height >= 44),
+		heights().join(),
+	);
+	const list = at.screen.getByRole("list");
+	assert.equal(getComputedStyle(list).listStyleType, "none");
+	assert.equal(at.screen.getAllByRole("listitem").length, 3);
+});
