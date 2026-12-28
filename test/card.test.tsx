@@ -216,3 +216,37 @@ it("gives a finger 44 pixels, and shows the members as a list without dots", asy
 	assert.equal(getComputedStyle(list).listStyleType, "none");
 	assert.equal(at.screen.getAllByRole("listitem").length, 3);
 });
+
+it("decides nothing by a press meant for the button that was there, whatever moved them", async () => {
+	const { page: at, request } = await opened();
+	const approve = await at.screen.findByRole("button", { name: "Approve and start" });
+	const open = await at.screen.findByRole("button", { name: "Open the board" });
+	const root = document.querySelector<HTMLElement>("#root")!;
+	root.style.width = "600px";
+	await settled();
+	const press = async () => {
+		await at.user.mouse.down();
+		await at.user.mouse.up();
+	};
+	const apart = approve.getBoundingClientRect().x - open.getBoundingClientRect().x;
+	for (const [how, value] of [
+		["marginLeft", `${-apart}px`],
+		["transform", `translateX(${-apart}px)`],
+	] as const) {
+		await at.user.mouse.move(open);
+		await wait(150);
+		root.style[how] = value;
+		await wait(150);
+		await press();
+		await settled();
+		assert.deepEqual([approves(at), await endOf(request)], [0, "open"], how);
+		root.style[how] = "";
+		await settled();
+	}
+	// The pointer was on Approve all along: a small move takes nothing from it.
+	await at.user.mouse.move(approve);
+	root.style.marginLeft = "10px";
+	await wait(150);
+	await press();
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+});
