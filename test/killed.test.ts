@@ -1,7 +1,16 @@
 // What a killed worker or server leaves of a stage: its folder has a copy of git settings, which can hold a password.
 import assert from "node:assert/strict";
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it } from "node:test";
@@ -44,15 +53,26 @@ git(repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q",
 git(repo, "remote", "add", "origin", remote);
 git(repo, "push", "-q", "origin", "main");
 
-/** A Pi with a stage whose command runs. */
-async function pi(name: string) {
+writeFileSync(join(repo, ".git/info/exclude"), "node_modules\n");
+mkdirSync(join(repo, "node_modules"));
+/** A Pi with a stage whose command runs, or whose packages are being copied by the `cp` in folder `bin`. */
+async function pi(name: string, bin?: string) {
 	const [dataDir, out] = [temp(`swarm-kill-${name}-`), join(temp("swarm-kill-out-"), "out")];
 	const flags = ["--disable-warning=ExperimentalWarning", "--import", join(ROOT, "test/register.mjs")];
-	const child = spawn(process.execPath, [...flags, join(ROOT, "test/killed.node.ts"), dataDir, repo, out], {
-		cwd: ROOT,
-		env: { ...process.env, GIT_CONFIG_GLOBAL: settings },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
+	const child = spawn(
+		process.execPath,
+		[...flags, join(ROOT, "test/killed.node.ts"), dataDir, repo, out, ...(bin ? ["copy"] : [])],
+		{
+			cwd: ROOT,
+			env: {
+				...process.env,
+				GIT_CONFIG_GLOBAL: settings,
+				OUT: out,
+				...(bin ? { PATH: `${bin}:${process.env.PATH}` } : {}),
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
 	started.push(child);
 	let said = "";
 	child.stderr!.on("data", (text) => {
@@ -64,7 +84,7 @@ async function pi(name: string) {
 	});
 	child.removeAllListeners("exit");
 	child.on("error", () => {});
-	const [worker, folder] = readFileSync(out, "utf8").trim().split(" ") as [string, string];
+	const [worker, folder, pid] = readFileSync(out, "utf8").trim().split(" ") as [string, string, string?];
 	const copy = join(folder, ".git/swarm-settings");
 	assert.match(readFileSync(copy, "utf8"), /zzpw12345/);
 	assert.notEqual(Number(worker), child.pid);
@@ -73,6 +93,7 @@ async function pi(name: string) {
 		dataDir,
 		worker: Number(worker),
 		folder,
+		pid: Number(pid),
 		...(JSON.parse(line) as { session: SessionId; thing: ThingId }),
 	};
 }
@@ -114,5 +135,36 @@ it(
 			await t.close(context);
 		}
 		assert.equal(git(remote, "branch", "--list", "pushed"), "");
+	},
+);
+
+it(
+	"ends a copy of packages with its killed worker, and clears its folder at the second try",
+	{ timeout: 100_000 },
+	async () => {
+		const bin = temp("swarm-kill-bin-");
+		// Goes on for 40 s, and leaves a folder that can't be emptied.
+		writeFileSync(
+			join(bin, "cp"),
+			`#!/bin/sh
+mkdir -p "$3/locked" && : > "$3/locked/x" && chmod 555 "$3/locked"
+echo "$(ps -o ppid= -p "$(ps -o pgid= -p $$ | tr -d ' ')" | tr -d ' ') $(pwd -P) $$" > "$OUT.new" && mv "$OUT.new" "$OUT"
+i=0; while [ $i -lt 400 ]; do : > "$3/$i"; i=$((i + 1)); sleep 0.1; done
+`,
+		);
+		chmodSync(join(bin, "cp"), 0o755);
+		const { worker, folder, pid } = await pi("copy", bin);
+		const copies = () => spawnSync("ps", ["-p", String(pid)]).status === 0;
+		assert.equal(copies(), true);
+		process.kill(worker, "SIGKILL");
+		for (const end = Date.now() + 5_000; Date.now() < end && copies(); ) await settled();
+		const ended = !copies();
+		// The first try takes the settings, and fails at the rest.
+		const cleared = await gone(join(folder, ".git/swarm-settings"), 15_000);
+		await settled(500);
+		const there = existsSync(folder);
+		chmodSync(join(folder, "node_modules/locked"), 0o755);
+		assert.deepEqual({ ended, cleared, there }, { ended: true, cleared: true, there: true });
+		assert.equal(await gone(folder, 10_000), true, "at the second try");
 	},
 );

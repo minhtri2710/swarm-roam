@@ -70,8 +70,9 @@ export function serveFolders(host: FacetHost<PiRoamPrincipal>): void {
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 
 /**
- * Removes the folder a stage of swarm `swarm` left, its settings first. Refuses any that isn't provably that one: right in
- * the swarm's own folder, reached through no link, with its id inside. One that is gone is fine.
+ * Removes the folder a stage of swarm `swarm` left, its settings first and what says whose it is last, so that a try that
+ * fails halfway can be made again. Refuses any that isn't provably that one: right in the swarm's own folder, reached
+ * through no link, with its id inside. One that is gone is fine.
  */
 export async function clearLeft(env: ExecutionEnv, swarm: string, { id, path }: StageFolder, context: Context) {
 	const kindOf = async (at: string) => {
@@ -100,6 +101,14 @@ export async function clearLeft(env: ExecutionEnv, swarm: string, { id, path }: 
 		(await kindOf(ownerOf(gitDir))) === "file" ? await env.readTextFile(ownerOf(gitDir), context) : undefined;
 	if (owner?.ok !== true || owner.value !== id) throw leave("nothing in it says that this stage made it");
 	await remove(settingsOf(gitDir));
+	for (const [at, last] of [
+		[path, gitDir],
+		[gitDir, ownerOf(gitDir)],
+	]) {
+		const listed = await env.listDir(at!, context);
+		if (!listed.ok) throw listed.error;
+		for (const { name } of listed.value) if (`${at}/${name}` !== last) await remove(`${at}/${name}`, true);
+	}
 	await remove(path, true);
 }
 
@@ -122,8 +131,8 @@ export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => Machin
 	const things = await root.get(Things, {});
 	const here = await root.get(OneThing, { kind: ThisDevice.name });
 	const known = new Set<string>();
-	/** Gone at the last look, and failed: the next stage has them tried again. */
-	const [gone, failed] = [new Set<string>(), new Set<string>()];
+	/** Gone at the last look; and failed once, or twice: then only the next stage has them tried again. */
+	const [gone, once, failed] = [new Set<string>(), new Set<string>(), new Set<string>()];
 	const clear = async ({ swarm, workspace, folder }: Held) => {
 		const machine = folder.machine as ThingId;
 		// Elsewhere another Pi may have the same record, from a copy of this one's data.
@@ -150,6 +159,11 @@ export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => Machin
 				await drop({ id }, root);
 			} catch (error) {
 				live.abortSignal?.throwIfAborted();
+				// Something may still have written there.
+				if (!once.has(id)) {
+					once.add(id);
+					continue;
+				}
 				failed.add(id);
 				reportError("swarm: clearing the folder of a stage whose worker was killed", error, live);
 			}

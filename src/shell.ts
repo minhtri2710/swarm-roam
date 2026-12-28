@@ -24,10 +24,11 @@ export const settingsOf = (gitDir: string) => `${gitDir}/swarm-settings`;
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
- * Before a stage's command or a heavy one: bash leads a process group of its own, so a worker killed outright leaves it
- * running, and its place in the line is free. This kills the group then. As the Lane plugin does it.
+ * Before a stage's command, a heavy one or a step of Swarm's own for a stage: the shell leads a process group of its own,
+ * so a worker killed outright leaves it running, and its place in the line is free. This kills the group then. As the
+ * Lane plugin does it.
  */
-const WATCHER =
+export const WATCHER =
 	'(kill -0 "$PPID" && (while kill -0 "$PPID" && kill -0 "$$"; do sleep 1; done; kill -0 "$PPID" || ' +
 	'kill -9 -- "-$$") &) </dev/null >/dev/null 2>&1\n';
 

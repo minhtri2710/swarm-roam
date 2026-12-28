@@ -76,7 +76,9 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   like). Changing yours while a command runs changes nothing. If they
   changed since your approval, nothing runs: the change names the settings by their keys, and you approve again. The copy
   lies in the stage's repository, readable only by you, and goes with it. Of a killed worker or server Swarm clears it
-  within seconds, or once it starts again; a folder it can't prove to be its own stays, and the server's log says so. A sign-in that only the repository's own settings name is not in it: a push that fails
+  within seconds, or once it starts again; a folder it can't prove to be its own, or can't
+  delete at a second try, stays, and the server's log says so. For a stage on another machine than this Pi's that is not
+  tested: its folder may stay there, and what runs in it may go on. A sign-in that only the repository's own settings name is not in it: a push that fails
   then says so. Set it in your global settings.
 - Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files
   that need a git filter, as Git LFS does, runs no commands and says so. Folders of submodules are empty, which the result
@@ -87,8 +89,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   session can report a result or a checklist under a member's name. Neither can approve a stage.
 - Programs are found through your `PATH`, and `ssh` reads your `~/.ssh/config`. Whoever can write there as you, an agent's
   `bash` included, can send an approved push elsewhere, and the question whether it arrived is fooled the same way.
-- What a command leaves running in the background ends with it. Only a process that made a session of its own (`setsid`)
-  can live on.
+- What a command leaves running in the background ends with it. Only a process that left the command's group on purpose
+  (`setsid`, or a job under `set -m`) can live on, and may lose the stage's folder while it runs.
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
   may have run, and only your approval lets it run again: Swarm never repeats a push by itself. That holds in another change too,
   whatever its folder, sign-in, workflow or stage's name: for a push of the same commit to the same address, and for the

@@ -1,5 +1,6 @@
 // A Pi of its own, for tests that kill it or its worker: an approved stage whose command waits, then would push. Prints one
-// line of JSON once the command runs. Arguments: the data folder, the repository, the name of the file the command writes.
+// line of JSON once the command runs. Arguments: the data folder, the repository, the name of the file the command writes;
+// "copy": the stage needs no approval, and what writes the file is the test's own `cp`.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -26,12 +27,12 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type Stage, SwarmKind } from "../contract.ts";
 
-const [dataDir, repo, out] = process.argv.slice(2) as [string, string, string];
+const [dataDir, repo, out, copy] = process.argv.slice(2) as [string, string, string, string?];
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const T = "tools.beowulf__swarm__swarm__";
 const command = `echo "$PPID $(pwd -P)" > '${out}'; sleep 25; git push -q origin HEAD:refs/heads/pushed`;
 const stages: Stage[] = [
-	{ name: "Push", by: "anyone", commands: [command], waits: true, approval: true, onFail: "retry" },
+	{ name: "Push", by: "anyone", commands: [command], waits: true, approval: copy === undefined, onFail: "retry" },
 ];
 const plan = { goal: "Push it", members: [{ name: "vera", brief: "Wait", verifier: true }] };
 
@@ -83,11 +84,20 @@ await (await t.client(owner, context)).root(async (ctx: Ctx<PiRoamPrincipal>) =>
 	await until(read.flow, ({ workflows }) => workflows.length > 0, within("the workflow", ctx));
 	await decide.decideWorkflow({ name: "Release", version: 1, accept: true }, ctx);
 	await decide.approve({ revision: read.swarm.value.revision }, ctx);
-	const now = await until(read.flow, ({ changes }) => changes[0]?.needs === "approval", within("the approval", ctx));
-	const { commits, folder } = now.changes[0]!;
-	const { sha, pushes, settings } = commits[0]!;
-	const target = { folder, pushes, settings, commands: [command] };
-	await decide.decideStage({ change: 1, stage: "Push", commit: sha, seen: 0, ...target, decision: "approved" }, ctx);
+	if (copy === undefined) {
+		const now = await until(
+			read.flow,
+			({ changes }) => changes[0]?.needs === "approval",
+			within("the approval", ctx),
+		);
+		const { commits, folder } = now.changes[0]!;
+		const { sha, pushes, settings } = commits[0]!;
+		const target = { folder, pushes, settings, commands: [command] };
+		await decide.decideStage(
+			{ change: 1, stage: "Push", commit: sha, seen: 0, ...target, decision: "approved" },
+			ctx,
+		);
+	}
 	for (let i = 0; i < 300 && !existsSync(out); i++) await new Promise((done) => setTimeout(done, 100));
 	if (!existsSync(out)) throw new Error(`The command never ran: ${JSON.stringify(read.flow.value.changes)}`);
 	clearTimeout(late);

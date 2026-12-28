@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roa
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import type { Arrived, GitSettings, Push } from "../contract.ts";
 import { blanked } from "./secrets.ts";
-import { onlyWith, type Shell, settingsOf } from "./shell.ts";
+import { onlyWith, type Shell, settingsOf, WATCHER } from "./shell.ts";
 
 const GIT_TIMEOUT_S = 120;
 const COPY_TIMEOUT_S = 600;
@@ -246,7 +246,7 @@ export class Repo {
 	): Promise<string> {
 		// The empty tree, which git knows by itself: attributes are read from there.
 		const none = raw ? 'export GIT_ATTR_SOURCE="$(git hash-object -t tree /dev/null)"\n' : "";
-		const command = ["/bin/sh", "-c", `${onlyWith(settings)}${none}${script}`, "git", ...args];
+		const command = ["/bin/sh", "-c", `${WATCHER}${onlyWith(settings)}${none}${script}`, "git", ...args];
 		const { code, stdout, all } = await run(this.env, command, dir, timeout, this.context);
 		if (code !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${blanked(all.trim()).slice(-OUTPUT_TAIL)}`);
 		return trim ? stdout.trim() : stdout;
@@ -502,7 +502,14 @@ export class Repo {
 			for (const from of bare ? [] : new Set([this.top, this.main])) {
 				if (!(await this.exists(`${from}/node_modules`)) || (await this.exists(`${path}/node_modules`))) continue;
 				const copy = 'if [ "$(uname)" = Darwin ]; then cp -cRP "$1" "$2"; else cp -RP --reflink=auto "$1" "$2"; fi';
-				const args = ["/bin/sh", "-c", copy, "copy", `${from}/node_modules`, `${path}/node_modules`];
+				const args = [
+					"/bin/sh",
+					"-c",
+					`${stage ? WATCHER : ""}${copy}`,
+					"copy",
+					`${from}/node_modules`,
+					`${path}/node_modules`,
+				];
 				const { code, all } = await run(this.env, args, path, COPY_TIMEOUT_S, this.context);
 				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${all.slice(-OUTPUT_TAIL)}`);
 			}
