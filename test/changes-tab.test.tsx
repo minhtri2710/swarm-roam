@@ -402,3 +402,22 @@ it("names a stage folder that stays, and why, also without a change", async () =
 	for (const part of [path, "on another machine", "may hold a password", "Delete it once nothing uses it"])
 		assert.equal(text.includes(part), true, part);
 });
+
+it("keeps the head's words clear of its buttons in Vietnamese too", async () => {
+	const { page: at } = await opened(ACCEPTED, "participant", "vi");
+	const board = document.querySelector<HTMLElement>("[data-swarm-board]")!;
+	board.style.boxSizing = "border-box";
+	const state = document.querySelector("[data-swarm-state]")!;
+	const words = state.firstChild as globalThis.Text;
+	const idle = words.data;
+	// 348: the narrowest with one row, a phone 380 wide.
+	for (const width of [320, 348, 358, 400]) {
+		board.style.width = `${width}px`;
+		await after(100);
+		for (const text of [idle, "10/16 đang làm"]) {
+			words.data = text;
+			assert.equal(state.scrollWidth <= state.clientWidth, true, `${width}: "${text}" is cut`);
+		}
+	}
+	assert.equal(at.screen.queryAllByRole("tab").length, 3);
+});
