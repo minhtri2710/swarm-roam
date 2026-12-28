@@ -296,11 +296,16 @@ function Decision({
 		setBack(undefined);
 		setNote("");
 	};
+	const { stage: name, commit, seen } = shown;
 	const drop = (
 		<Button
 			hierarchy="tertiary"
 			key="drop"
-			onClick={press(() => action.run((ctx) => decide!.dropChange({ change: n }, ctx)))}
+			onClick={press(() =>
+				action.run((ctx) =>
+					decide!.dropChange({ change: n, stage: name, commit, seen, needs: needs!, lost: shown.lost }, ctx),
+				),
+			)}
 			pending={action.pending}
 		>
 			{t("dropChange")}

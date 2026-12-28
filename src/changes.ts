@@ -15,6 +15,8 @@ import {
 	type Target,
 	type Workflow,
 } from "../contract.ts";
+import { isOneLine } from "./lines.ts";
+import { quoted } from "./prompts.ts";
 import { blanked } from "./secrets.ts";
 
 /** `verifier`: whether the approved plan has it as one. */
@@ -41,10 +43,19 @@ const isOpen = ({ status }: Change) => status === "open";
 const passed = ({ kind, pass }: Evidence) => pass && (kind === "result" || kind === "arrived");
 const short = (sha: string) => sha.slice(0, 7);
 
+/** Refuses `text` of an agent that a person would read as more than one line of the board. */
+export function oneLine(what: string, text: string): void {
+	if (!isOneLine(text)) throw new Error(`${what} must be one line, without control characters`);
+}
+
 /** Refuses stages that could never be passed, or that would leave out a rule without saying so. */
 export function checkStages(stages: readonly Stage[]): void {
 	const names = new Set<string>();
 	for (const { name, items, commands, heavy, minutes, branch } of stages) {
+		oneLine("The name of a stage", name);
+		for (const item of items ?? []) oneLine(`An item of stage ${name}`, item);
+		if (commands?.some((command) => !isOneLine(command.replace(/[\n\t]/g, ""))))
+			throw new Error(`A command of stage ${name} has control characters in it: only line breaks and tabs may be`);
 		if (names.has(name)) throw new Error(`Stage ${name} is named twice`);
 		names.add(name);
 		if ((items === undefined) === (commands === undefined))
@@ -111,6 +122,8 @@ export function opened(
 ): Change {
 	if (changes.filter(isOpen).length >= MAX_OPEN_CHANGES)
 		throw new Error(`${MAX_OPEN_CHANGES} changes are open, the most a swarm may have: finish or drop one first`);
+	oneLine("The title of a change", title);
+	oneLine("The folder of a change", folder);
 	const n = Math.max(0, ...changes.map((change) => change.n)) + 1;
 	const change: Change = {
 		...{ n, title, folder, workflow: name, version },
@@ -358,7 +371,7 @@ function sameCommit({ n, commits }: Change, commit: string): void {
 }
 
 const lostText = ({ change, stage, target, at }: Begun) =>
-	`stage ${stage} of change ${change} (${target.commands.join("; ")}) began ${new Date(at).toISOString()} on this commit and gave no result`;
+	`stage ${quoted(stage)} of change ${change} (${target.commands.map((one) => quoted(one, 2_000)).join(", ")}) began ${new Date(at).toISOString()} on this commit and gave no result`;
 
 /** Refuses `caller` to do stage `name` of `change` at `commit`, unless it is that stage's turn and theirs. `changes`: all of the swarm. */
 export function mayDo(

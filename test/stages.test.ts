@@ -40,6 +40,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-roam/v1/worker";
 import { type ChangeView, type Evidence, type FlowView, type Stage, type SwarmId, SwarmKind } from "../contract.ts";
+import { seenOf } from "./seen.ts";
 
 type Decide = NonNullable<ReturnType<typeof decideOf>>;
 type Call = Ctx<PiRoamPrincipal>;
@@ -386,7 +387,7 @@ ${change({ change: n, commit: "HEAD" })}`,
 		assert.deepEqual([head(), git(other, "for-each-ref")], [before, ""]);
 		// The first command of a push ran in the second one.
 		if (name === "Sneaky") assert.match(await refused(change({ change: n, drop: true })), /only a person drops it/);
-		await asOwner((to, _flow, ctx) => to.dropChange({ change: n }, ctx));
+		await dropped(n);
 	}
 	rmSync(other, { recursive: true });
 });
@@ -470,7 +471,7 @@ async function made(name: string, write: () => void) {
 	const { commits } = await main<ChangeView>(change({ change: n, commit: "HEAD" }));
 	return { n, sha: commits.at(-1)!.sha };
 }
-const dropped = (n: number) => asOwner((to, _flow, ctx) => to.dropChange({ change: n }, ctx));
+const dropped = (n: number) => asOwner((to, flow, ctx) => to.dropChange(seenOf(flow(), n), ctx));
 function bare() {
 	const other = realpathSync(mkdtempSync(join(tmpdir(), "swarm-other-")));
 	git(other, "init", "-q", "--bare", "-b", "main");

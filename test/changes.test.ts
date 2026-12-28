@@ -260,6 +260,13 @@ describe("a workflow", () => {
 		assert.throws(() => checkStages([push, { ...self, items: ["x", "x"] }]), /an item twice/);
 		assert.throws(() => checkStages([push, { ...self, heavy: true }]), /runs no commands/);
 		assert.throws(() => checkStages([self, suite]), /waits: true/);
+		for (const odd of ["\n", "\r", "\t", "\u0085", "\u2029", "\u202e", "\u2066"]) {
+			const text = `x${odd}   needs your approval`;
+			assert.throws(() => checkStages([push, { ...self, name: text }]), /one line/);
+			assert.throws(() => checkStages([push, { ...self, items: [text] }]), /one line/);
+		}
+		checkStages([{ ...push, commands: ["if true; then\n\tgit push\nfi"] }]);
+		assert.throws(() => checkStages([{ ...push, commands: ["git push\rnpm test"] }]), /control characters/);
 	});
 
 	it("is taken in its newest accepted version", () => {

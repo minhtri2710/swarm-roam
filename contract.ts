@@ -282,13 +282,16 @@ export const RunRow = obj({
 });
 export type RunRow = Static<typeof RunRow>;
 
+/** What an open change waits for. */
+const Needs = oneOf("commit", "fix", "decision", "changes", "approval", "stage");
+
 /** `at`, `needs`: where an open change stands (`src/changes.ts`); `blockers`: the changes it still waits for. */
 export const ChangeView = obj({
 	...CHANGE,
 	stages: arr(Stage),
 	evidence: arr(Evidence),
 	at: opt(int()),
-	needs: opt(oneOf("commit", "fix", "decision", "changes", "approval", "stage")),
+	needs: opt(Needs),
 	/** Its commands began, and nobody knows how that ended: only a person's new approval lets them run again. */
 	mayHaveRun: opt(bool()),
 	/** The runs that make it so, of whatever change: a decision names them. */
@@ -419,7 +422,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 						note: opt(str({ max: 2_000 })),
 					}),
 				),
-				dropChange: method(obj({ change: int() })),
+				/** With what the person saw of it, as `ChangeView` has it: `commit` is empty before the first, `seen` 0 before evidence. */
+				dropChange: method(obj({ ...DOING, seen: int({ min: 0 }), needs: Needs, lost: arr(RunId) })),
 				decideWorkflow: method(obj({ name: str(), version: int(), accept: bool() })),
 				propose: method(obj({ ...PROPOSAL, by: By }), int()),
 				openChange: method(obj({ title: TITLE, folder: FOLDER, after: After, workflow: opt(str()) }), int()),
@@ -434,7 +438,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 						contains: arr(str()),
 					}),
 				),
-				/** As `dropChange`, for agents. */
+				/** Drops it, for agents. */
 				giveUp: method(obj({ change: int() })),
 				/** Answers whether they pass. */
 				answer: method(obj({ doing: Doing, answers: arr(Answer, { max: 20 }) }), bool()),

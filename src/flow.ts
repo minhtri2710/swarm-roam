@@ -45,6 +45,8 @@ import {
 	failedInARow,
 	mayDecide,
 	mayDo,
+	type Need,
+	oneLine,
 	opened,
 	ordered,
 	passes,
@@ -400,12 +402,28 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				}, ctx);
 				return null;
 			},
-			dropChange: async ({ change: n }: { change: number }, ctx: Call) => {
+			dropChange: async (
+				{
+					change: n,
+					...saw
+				}: { change: number; stage: string; commit: string; seen: number; needs: Need; lost: string[] },
+				ctx: Call,
+			) => {
 				await mayDecideHere(ctx);
 				await telling((next) => {
+					const one = changeOf(next.changes, n);
+					const now = standingOf(next, one);
+					const is = {
+						...{ stage: now?.stage.name, needs: now?.needs, commit: one.commits.at(-1)?.sha ?? "" },
+						seen: evidenceOf(next, n).at(-1)?.n ?? 0,
+						lost: now?.mayHaveRun ? now.lost.map(({ run }) => run) : [],
+					};
+					if ((Object.keys(is) as (keyof typeof is)[]).some((key) => `${is[key]}` !== `${saw[key]}`))
+						throw invalid("args", `Change ${n} is not as it was looked at`, {
+							message: messages.message("changeMoved"),
+						});
 					// Dropped instead of going on: that decides on the failed commits too.
-					if (standingOf(next, changeOf(next.changes, n))?.needs === "decision")
-						put(next, { ...changeOf(next.changes, n), settled: next.evidence.at(-1)!.n });
+					if (now?.needs === "decision") put(next, { ...one, settled: next.evidence.at(-1)!.n });
 					return drop(next, n);
 				}, ctx);
 				return null;
@@ -423,6 +441,8 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			propose: async (proposal: Pick<Workflow, "name" | "stages" | "why"> & { by: string }, ctx: Call) => {
 				ruled(() => {
 					unfinished();
+					oneLine("The name of a workflow", proposal.name);
+					oneLine("The reason", proposal.why);
 					checkStages(proposal.stages);
 				});
 				return store.propose({ ...proposal, swarm: thing }, ctx);
@@ -445,6 +465,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					unfinished();
 					if (after !== undefined) put(next, waiting(next.changes, n, after));
 					if (folder === undefined) return;
+					oneLine("The folder of a change", folder);
 					const one = changeOf(next.changes, n);
 					// An approval is of a commit in the repository the person saw.
 					if (one.commits.length > 0 && folder !== one.folder)

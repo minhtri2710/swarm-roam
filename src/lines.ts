@@ -1,6 +1,10 @@
 // A workflow as lines a person reads, and what another version of it adds and takes away.
 import type { Stage } from "../contract.ts";
 
+/** What could draw a line of its own on the page, or turn the text around it. */
+const ODD = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+export const isOneLine = (text: string) => text.search(ODD) === -1;
+
 /** `stage`: whose line it is. */
 type Words = { readonly stage: string; readonly text: string };
 export type Line = Words & { readonly kind: "same" | "added" | "removed" };
