@@ -22,7 +22,7 @@ import { type ExecutionEnv, OneThing, Things } from "@earendil-works/pi-roam/v1/
 import { type MachineKeep, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { StageFolder } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
-import { ownerOf, STAGE, shortId } from "./git.ts";
+import { ownerOf, STAGE } from "./git.ts";
 import { settingsOf } from "./shell.ts";
 
 const Held = obj({ swarm: str(), workspace: WorkspaceId, folder: StageFolder });
@@ -70,11 +70,11 @@ export function serveFolders(host: FacetHost<PiRoamPrincipal>): void {
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 
 /**
- * Removes the folder a stage of swarm `swarm` left, its settings first and what says whose it is last, so that a try that
- * fails halfway can be made again. Refuses any that isn't provably that one: right in the swarm's own folder, reached
+ * Removes the folder a stage left, its settings first and what says whose it is last, so that a try that
+ * fails halfway can be made again. Refuses any that isn't provably that one: right in the folder for stages, reached
  * through no link, with its id inside. One that is gone is fine.
  */
-export async function clearLeft(env: ExecutionEnv, swarm: string, { id, path }: StageFolder, context: Context) {
+export async function clearLeft(env: ExecutionEnv, { id, path }: StageFolder, context: Context) {
 	const kindOf = async (at: string) => {
 		const found = await env.fileInfo(at, context);
 		if (found.ok) return found.value.kind;
@@ -88,8 +88,7 @@ export async function clearLeft(env: ExecutionEnv, swarm: string, { id, path }: 
 	const leave = (why: string) =>
 		new Error(`${path} stays, with a copy of git settings that may hold a password: ${why}`);
 	const parent = path.slice(0, path.lastIndexOf("/"));
-	if (!parent.endsWith(`/.pi/worktrees/swarm-${shortId(swarm)}`) || !new RegExp(`/${STAGE}${UUID}$`).test(path))
-		throw leave("it is no stage's folder of this swarm");
+	if (!new RegExp(`^/.+/swarm-stages-\\d+/${STAGE}${UUID}$`).test(path)) throw leave("it is not where stages run");
 	const kind = await kindOf(path);
 	if (kind === undefined) return;
 	const real = await env.canonicalPath(parent, context);
@@ -133,7 +132,7 @@ export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => Machin
 	const known = new Set<string>();
 	/** Gone at the last look; and failed once, or twice: then only the next stage has them tried again. */
 	const [gone, once, failed] = [new Set<string>(), new Set<string>(), new Set<string>()];
-	const clear = async ({ swarm, workspace, folder }: Held) => {
+	const clear = async ({ workspace, folder }: Held) => {
 		const machine = folder.machine as ThingId;
 		// Elsewhere another Pi may have the same record, from a copy of this one's data.
 		if (folder.host !== hostname() && machine !== (await until(here.thing, (id) => id !== "", live)))
@@ -141,7 +140,7 @@ export async function clearKilled(root: Ctx<PiRoamPrincipal>, keep: () => Machin
 		const reach = (at: WorkspaceId) => reachMachine(things, keep(), at, machine, live);
 		const host = (await reach(workspace)) ?? (await reach(await things.pi({}, live)));
 		if (host === undefined) throw new Error(`${folder.path} stays: its machine can't be reached`);
-		await clearLeft(host.env, swarm, folder, live);
+		await clearLeft(host.env, folder, live);
 	};
 	for (;;) {
 		await until(folders, (all) => Object.keys(all).length > 0, live);

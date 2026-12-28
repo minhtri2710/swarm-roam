@@ -329,6 +329,7 @@ export function stageTools(
 							// Before each command: one that ran may have changed where a push goes.
 							let arrived: Arrived | undefined;
 							let packages: string | undefined;
+							let above: readonly string[] = [];
 							let settings: GitSettings | undefined;
 							const failed = await repo.check(
 								shortId(swarm),
@@ -350,8 +351,9 @@ export function stageTools(
 									...(approval
 										? {}
 										: {
-												packages: (hash) => {
+												packages: (hash, others) => {
 													packages = hash;
+													above = others;
 												},
 											}),
 									after: async (gitDir) => {
@@ -372,6 +374,8 @@ export function stageTools(
 								empty.length === 0
 									? []
 									: [`A stage has no submodules, their folders are empty: ${empty.slice(0, 5).join(", ")}`];
+							if (above.length > 0)
+								said.unshift(`Packages from ${above.join(", ")} may have been used, which are not compared`);
 							if (failed !== undefined && failed.exitCode !== null) {
 								if (approval && (await repo.installed()))
 									said.unshift(

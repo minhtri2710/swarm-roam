@@ -679,3 +679,46 @@ it("says when the installed packages changed between runs, and gives a stage wit
 		rmSync(join(dir, "node_modules"), { recursive: true });
 	}
 });
+
+it("runs no package of the repository in a stage with an approval, and none where packages lie above its folder", async () => {
+	const at = join(dir, "node_modules");
+	mkdirSync(join(at, "zz"), { recursive: true });
+	mkdirSync(join(at, ".bin"));
+	writeFileSync(join(at, "zz/index.js"), "module.exports = 'module-of-repo'");
+	writeFileSync(join(at, ".bin/zztool"), "#!/bin/sh\necho tool-of-repo\n", { mode: 0o755 });
+	writeFileSync(join(dir, ".git/info/exclude"), "node_modules\n");
+	const uses = "node -p \"require('zz')\"; npm run -s z; echo end; exit 1";
+	const packed = () => writeFileSync(join(dir, "package.json"), '{"scripts":{"z":"zztool"}}');
+	await accepted("Above", [
+		{ ...STAGES[2]!, commands: ["true"], heavy: false },
+		{ ...STAGES[3]!, commands: [uses] },
+	]);
+	const before = process.env.TMPDIR;
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "swarm-above-")));
+	try {
+		const { n, sha } = await made("Above", packed);
+		await main(stage(n, "Suite", sha));
+		await decide(n, "Push", sha);
+		const { result } = await main<Done>(stage(n, "Push", sha));
+		assert.match(result.output!, /\bend$/);
+		assert.doesNotMatch(result.output!, /of-repo/);
+		await dropped(n);
+
+		mkdirSync(join(temp, "node_modules"));
+		process.env.TMPDIR = temp;
+		const two = await made("Above", packed);
+		const suite = await main<Done>(stage(two.n, "Suite", two.sha));
+		assert.equal(suite.result.pass, true);
+		assert.ok(suite.result.output?.includes(`${temp}/node_modules may have been used`), suite.result.output);
+		await decide(two.n, "Push", two.sha);
+		assert.ok((await refused(stage(two.n, "Push", two.sha))).includes(`${temp}/node_modules`));
+		const now = await asOwner(async (_to, flow) => flow().changes.find((one) => one.n === two.n)!);
+		assert.deepEqual([now.needs, now.mayHaveRun], ["stage", undefined]);
+		await dropped(two.n);
+	} finally {
+		if (before === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = before;
+		rmSync(temp, { recursive: true });
+		rmSync(at, { recursive: true });
+	}
+});

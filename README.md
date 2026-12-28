@@ -64,12 +64,15 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   no agent can drop the change, and no other change takes a commit built on the failed one. No other change takes a
   failed commit itself without that word. A rewritten commit is another one to git, so
   that way round stays open.
-- Commands run in a repository made for that one stage, each with the stage's time limit. It has the commit with its
+- Commands run in a repository made for that one stage, each with the stage's time limit. It lies outside yours, in
+  `swarm-stages-<user id>` under the temporary folder of the machine: Node and npm look for packages in every folder
+  above. No stage runs unless that folder is a real one that only you can use. It has the commit with its
   history, a copy of the `node_modules` in the change's folder, and as `origin` the address a push goes to. The hooks, settings, other branches and
   replaced objects of your repository are not in it.
 - Installed packages belong to no commit. If commands ran on the same commit with other packages than before, the change
   says so, also when you approve a later stage. A stage that needs your approval gets no `node_modules`: its commands
-  install what they need themselves, from the lockfile. Packages behind a link that leads out of `node_modules` are not
+  install what they need themselves, from the lockfile. If there is a `node_modules` in any folder above, such a stage
+  doesn't run and names it; another stage runs, and its result says that packages from there may have been used. Packages behind a link that leads out of `node_modules` are not
   compared.
 - Of your own git settings a stage gets a copy, taken before the push address is compared with the one you approved, and
   only of those for signing in, reaching the remote and your name (`credential`, `url`, `http`, `ssh`, `user` and the
@@ -87,8 +90,10 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   another sign-in needs a new commit and a new approval.
 - This is no sandbox. An agent runs as you and can write any file, the stage's copy too, and another plugin's code in the
   session can report a result or a checklist under a member's name. Neither can approve a stage.
-- Programs are found through your `PATH`, and `ssh` reads your `~/.ssh/config`. Whoever can write there as you, an agent's
-  `bash` included, can send an approved push elsewhere, and the question whether it arrived is fooled the same way.
+- Programs are found through your `PATH`, packages also through `NODE_PATH`, `~/.node_modules` and the global ones, and
+  `ssh` reads your `~/.ssh/config`. Whoever can write there as you, an agent's `bash` included, or puts a `node_modules`
+  above a stage's folder after Swarm looked for one, can change what an approved stage runs or send its push elsewhere,
+  and the question whether it arrived is fooled the same way.
 - What a command leaves running in the background ends with it. Only a process that left the command's group on purpose
   (`setsid`, or a job under `set -m`) can live on, and may lose the stage's folder while it runs.
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it

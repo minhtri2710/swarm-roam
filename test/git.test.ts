@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -9,12 +10,13 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
@@ -415,7 +417,7 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 	assert.deepEqual(seen, [remote, remote, remote]);
 	assert.match((await stage("echo two > a.txt"))!.output, /changed the checkout/);
 	const folder = join(dir, ".pi/worktrees/swarm-s1");
-	assert.deepEqual(readdirSync(folder), []);
+	assert.equal(existsSync(folder), false);
 	mkdirSync(join(folder, "_stage-left/.git"), { recursive: true });
 	// A link in the place of one: nothing behind it is touched.
 	const away = temp("swarm away ");
@@ -525,5 +527,60 @@ it("asks all push addresses at once, and gives up on those that never answer", a
 		for (const socket of sockets) socket.destroy();
 		silent.close();
 		await looking.catch(() => {});
+	}
+});
+
+it("runs a stage where no package of the repository is found that its copy lacks", async () => {
+	git(dir, "remote", "add", "origin", dir);
+	const { path } = await member("ann");
+	for (const [at, name] of [
+		[path, "own"],
+		[dir, "zz"],
+	] as const) {
+		mkdirSync(join(at, "node_modules", name), { recursive: true });
+		writeFileSync(join(at, "node_modules", name, "index.js"), "");
+	}
+	const there = await at(path);
+	const stage = (name: string) =>
+		there.check("s1", base, [`node -e "require('${name}')" 2>&1`], shell, { packages: () => {} });
+	assert.equal(await stage("own"), undefined);
+	assert.match((await stage("zz"))?.output ?? "it was found", /Cannot find module 'zz'/);
+});
+
+it("runs no stage unless the folder for them is this user's alone", async () => {
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "swarm temp ")));
+	dirs.push(temp);
+	git(dir, "remote", "add", "origin", dir);
+	const own = join(temp, `swarm-stages-${process.getuid!()}`);
+	const before = process.env.TMPDIR;
+	process.env.TMPDIR = temp;
+	try {
+		const places: string[] = [];
+		const stage = () =>
+			repo.check(
+				"s1",
+				base,
+				["pwd -P"],
+				async (command, cwd) => {
+					const ran = await shell(command, cwd);
+					places.push(ran.output.trim());
+					return ran;
+				},
+				{},
+			);
+		assert.equal(await stage(), undefined);
+		assert.equal(dirname(places[0]!), own);
+		assert.equal(statSync(own).mode & 0o777, 0o700);
+		assert.deepEqual(readdirSync(own), []);
+		chmodSync(own, 0o770);
+		await assert.rejects(stage(), /swarm-stages-\d+ is open to others/);
+		rmSync(own, { recursive: true });
+		mkdirSync(join(temp, "away"), { mode: 0o700 });
+		symlinkSync(join(temp, "away"), own);
+		await assert.rejects(stage(), /swarm-stages-\d+ is no folder/);
+		assert.equal(places.length, 1);
+	} finally {
+		if (before === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = before;
 	}
 });

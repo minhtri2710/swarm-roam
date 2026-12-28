@@ -44,7 +44,7 @@ async function run(
 /** Begins the lock git puts on a worktree while a start makes it, which tells it from one someone else made there. */
 const MAKING = "swarm start ";
 
-/** Begins the name of a stage's repository, in the swarm's folder of worktrees. */
+/** Begins the name of a stage's repository. */
 export const STAGE = "_stage-";
 /** Has the id its stage's folder was named to the server with. */
 export const ownerOf = (gitDir: string) => `${gitDir}/swarm-owner`;
@@ -53,13 +53,16 @@ export const ownerOf = (gitDir: string) => `${gitDir}/swarm-owner`;
 export type StageRun = {
 	/** Before its folder is made; what it answers is called once that is gone. */
 	readonly holds?: (folder: { id: string; path: string }) => Promise<() => Promise<unknown>>;
-	/** Has `node_modules` copied in, and is told a hash of it before the commands begin; empty: there is none. */
-	readonly packages?: (hash: string) => void;
+	/**
+	 * Has `node_modules` copied in, and is told a hash of it before the commands begin (empty: there is none), and which
+	 * others lie above the folder, where programs look too. Without this a stage with any of those doesn't run.
+	 */
+	readonly packages?: (hash: string, above: readonly string[]) => void;
 	/** Once all commands passed, while the folder is there. */
 	readonly after?: (gitDir: string) => Promise<void>;
 };
 
-/** The check worktrees and stages' repositories in use now, by this worker. */
+/** The check worktrees in use now, by this worker. */
 const checking = new Set<string>();
 
 /** Agents' folders and branches of swarm `swarm` carry the end of its id: the start of two made together is the same. */
@@ -141,6 +144,24 @@ const OTHER_CONTENT = `files=$(git rev-parse --git-dir)/swarm-files
 git ls-files -s | grep '^100' > "$files" || exit 0
 cut -f2- "$files" | git hash-object --no-filters --stdin-paths | paste -d' ' - "$files" |
 	awk '$1 != $3 { sub(/^[^\\t]*\\t/, ""); print; exit }'`;
+
+/**
+ * Prints the folder stages run in, made if need be: outside the repository, as Node and npm look for packages in every
+ * folder above. Fails unless it is a real one that only this user can use.
+ */
+const STAGES = `t=$(cd "\${TMPDIR:-/tmp}" && pwd -P) || exit 1
+d="$t/swarm-stages-$(id -u)"
+mkdir -m 700 "$d" 2>/dev/null
+if [ -L "$d" ] || [ ! -d "$d" ]; then why="is no folder"
+elif [ ! -O "$d" ]; then why="is another user's"
+else
+	case $(ls -ld "$d") in
+	drwx------*) printf %s "$d"; exit ;;
+	*) why="is open to others" ;;
+	esac
+fi
+echo "$d $why" >&2
+exit 1`;
 
 /** Prints a hash of all in node_modules: the content of each file, which of them can run, and where links lead. $1: a file to use. */
 const PACKAGES = `set -e
@@ -304,6 +325,31 @@ export class Repo {
 		for (const other of others) {
 			const args = ["--no-replace-objects", "merge-base", "--is-ancestor", other, sha];
 			if ((await this.ran(this.main, args)).code === 0) found.push(other);
+		}
+		return found;
+	}
+
+	/** The folder for stages on this machine. */
+	private async stages(): Promise<string> {
+		const { code, stdout, all } = await run(
+			this.env,
+			["/bin/sh", "-c", STAGES],
+			this.main,
+			GIT_TIMEOUT_S,
+			this.context,
+		);
+		if (code !== 0) throw new Error(`Nothing ran: the folder for stages can't be used: ${all.trim()}`);
+		return stdout;
+	}
+
+	/** Each `node_modules` in a folder above `path`. */
+	private async above(path: string): Promise<string[]> {
+		const found: string[] = [];
+		for (let at = path; at !== ""; ) {
+			at = at.slice(0, at.lastIndexOf("/"));
+			const info = await this.env.fileInfo(`${at}/node_modules`, this.context);
+			if (info.ok) found.push(`${at}/node_modules`);
+			else if (info.error.code !== "not_found") throw info.error;
 		}
 		return found;
 	}
@@ -481,20 +527,17 @@ export class Repo {
 	/**
 	 * Runs `commands` with `shell` at commit `sha` in a clean worktree removed after them, up to the first that fails. The top
 	 * `node_modules` is copied in, so checks need no install. A command that changes the checkout fails the check, as
-	 * the next one would test something else. `stage`: in a repository of its own instead of a worktree.
+	 * the next one would test something else. `stage`: in a repository of its own outside this one, instead of a worktree.
 	 */
 	async check(swarm: string, sha: string, commands: readonly string[], shell: Shell, stage?: StageRun) {
 		const id = uuidv7();
 		const name = `${stage ? STAGE : "_check-"}${id}`;
-		const folder = await this.folder(swarm);
-		const real = await this.env.canonicalPath(folder, this.context);
-		if (!real.ok) throw real.error;
-		const path = `${stage ? real.value : folder}/${name}`;
+		const path = `${await (stage ? this.stages() : this.folder(swarm))}/${name}`;
 		const gitDir = `${path}/.git`;
 		const git = (...args: string[]) =>
 			stage ? this.frozen(path, settingsOf(gitDir), args, { raw: true }) : this.git(path, ...args);
 		const gone = await stage?.holds?.({ id, path });
-		checking.add(name);
+		if (!stage) checking.add(name);
 		try {
 			if (stage) await this.clean(path, sha, id);
 			else await this.git(this.main, "worktree", "add", "--detach", path, sha);
@@ -513,10 +556,18 @@ export class Repo {
 				const { code, all } = await run(this.env, args, path, COPY_TIMEOUT_S, this.context);
 				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${all.slice(-OUTPUT_TAIL)}`);
 			}
+			const above = stage && commands.length > 0 ? await this.above(path) : [];
+			if (above.length > 0 && stage?.packages === undefined)
+				throw new Error(
+					`Nothing ran: a stage with an approval gets no installed packages, but its commands would find those in ${above.join(", ")}`,
+				);
 			if (stage?.packages !== undefined) {
 				const how = { script: PACKAGES, timeout: COPY_TIMEOUT_S };
 				const there = !bare && (await this.exists(`${path}/node_modules`));
-				stage.packages(there ? await this.frozen(path, settingsOf(gitDir), [`${gitDir}/swarm-packages`], how) : "");
+				stage.packages(
+					there ? await this.frozen(path, settingsOf(gitDir), [`${gitDir}/swarm-packages`], how) : "",
+					above,
+				);
 			}
 			for (const command of commands) {
 				const ran = await shell(command, `${path}/${this.prefix}`, stage ? gitDir : undefined);

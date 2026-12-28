@@ -20,8 +20,7 @@ import { clearLeft } from "../src/folders.ts";
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-folders-")));
 after(() => rmSync(dir, { recursive: true, force: true }));
 const env = new NodeExecutionEnv({ cwd: dir });
-const SWARM = "01a2a648-8f38-718b-bc08-ed3d2f03707d";
-const own = join(dir, "repo/.pi/worktrees/swarm-2f03707d");
+const own = join(dir, "temp/swarm-stages-501");
 
 function made(at = own) {
 	const id = uuidv7();
@@ -31,7 +30,7 @@ function made(at = own) {
 	writeFileSync(join(path, ".git/swarm-settings"), "password");
 	return { id, path, machine: "m", pid: 2, host: "h" };
 }
-const clear = (one: ReturnType<typeof made>, swarm = SWARM) => clearLeft(env, swarm, one, context);
+const clear = (one: ReturnType<typeof made>) => clearLeft(env, one, context);
 const whole = ({ path }: { path: string }) => existsSync(join(path, ".git/swarm-settings"));
 
 it("removes the folder of the stage that is over, and none beside it", async () => {
@@ -44,7 +43,7 @@ it("removes the folder of the stage that is over, and none beside it", async () 
 });
 
 it("leaves whatever isn't provably that stage's folder", async () => {
-	const other = made(join(dir, "elsewhere/.pi/worktrees/swarm-2f03707d"));
+	const other = made(join(dir, "elsewhere/swarm-stages-501"));
 	const link = join(own, `_stage-${other.id}`);
 	symlinkSync(other.path, link);
 	await assert.rejects(clear({ ...other, path: link }), /stays.*password.*a link/);
@@ -53,15 +52,17 @@ it("leaves whatever isn't provably that stage's folder", async () => {
 	symlinkSync(join(dir, "moved"), join(inner.path, ".git"));
 	await assert.rejects(clear(inner), /a link/);
 	assert.equal(existsSync(join(dir, "moved/swarm-settings")), true);
-	// The swarm's own folder is a link.
-	const through = join(dir, "linked/.pi/worktrees");
+	// The folder for stages is a link.
+	const through = join(dir, "linked");
 	mkdirSync(through, { recursive: true });
-	symlinkSync(join(dir, "elsewhere/.pi/worktrees/swarm-2f03707d"), join(through, "swarm-2f03707d"));
-	await assert.rejects(clear({ ...other, path: join(through, "swarm-2f03707d", `_stage-${other.id}`) }), /a link/);
+	symlinkSync(join(dir, "elsewhere/swarm-stages-501"), join(through, "swarm-stages-501"));
+	await assert.rejects(clear({ ...other, path: join(through, "swarm-stages-501", `_stage-${other.id}`) }), /a link/);
 	const [mine, theirs] = [made(), made()];
 	await assert.rejects(clear({ ...mine, path: theirs.path }), /nothing in it says/);
-	await assert.rejects(clear(mine, "another-swarm"), /no stage's folder/);
+	// Where stages ran before.
+	const old = made(join(dir, "repo/.pi/worktrees/swarm-2f03707d"));
+	await assert.rejects(clear(old), /not where stages run/);
 	for (const path of [own, dir, join(own, ".."), `${mine.path}/../..`, `${mine.path}/.git`])
-		await assert.rejects(clear({ ...mine, path }), /no stage's folder/);
-	assert.deepEqual([other, mine, theirs].map(whole), [true, true, true]);
+		await assert.rejects(clear({ ...mine, path }), /not where stages run/);
+	assert.deepEqual([other, mine, theirs, old].map(whole), [true, true, true, true]);
 });
