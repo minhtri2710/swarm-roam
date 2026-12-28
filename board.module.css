@@ -106,6 +106,53 @@
 	padding-block: var(--semantic-dimension-space-padding-x-small);
 }
 
+.change {
+	padding-block: var(--semantic-dimension-space-padding-small);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-primary);
+}
+
+.badge {
+	margin-inline-start: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-information);
+	white-space: nowrap;
+}
+
+.target {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0 var(--semantic-dimension-space-gap-small);
+	margin-block: var(--semantic-dimension-space-gap-small);
+}
+
+.target dt {
+	color: var(--semantic-color-text-secondary);
+}
+
+.target dd {
+	margin: 0;
+	white-space: pre-wrap;
+}
+
+@container (inline-size < 30rem) {
+	.target {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.lines {
+	white-space: pre-wrap;
+}
+
+.lines ins {
+	color: var(--semantic-color-text-positive);
+	text-decoration: none;
+}
+
+.lines del {
+	color: var(--semantic-color-text-negative);
+	text-decoration: none;
+}
+
 .portrait {
 	display: flex;
 	flex-direction: column;

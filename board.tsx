@@ -1,4 +1,5 @@
-// The board: a swarm's goal and state above three tabs: its tasks, merged result and posts; its members; and the graph.
+// The board: a swarm's goal and state above its tabs: its tasks, merged result and posts; its members;
+// the graph; and its changes once it has any.
 import { Button, Checkbox, ControlAndLabel, Stack, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
 import { sessionOf } from "@earendil-works/pi-roam/v1";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
@@ -9,6 +10,7 @@ import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Bee, type BeeState, beeOf, coordinatorBee } from "./bee.tsx";
 import styles from "./board.module.css";
+import { Changes, hasChanges, waitingIn } from "./changes-tab.tsx";
 import {
 	COORDINATOR,
 	type Member,
@@ -22,7 +24,7 @@ import { Graph } from "./graph.tsx";
 import { messages } from "./messages.ts";
 import { planned } from "./src/plan.ts";
 
-export const BOARD_READ = ["swarm"] as const;
+export const BOARD_READ = ["swarm", "flow"] as const;
 const AGENT_READ = ["subagents", "conversations", "main"] as const;
 
 type Props = ThingViewProps<typeof SwarmKind, typeof BOARD_READ>;
@@ -31,7 +33,7 @@ const short = (sha: string) => sha.slice(0, 7);
 const LEFT = ["blocked", "in_progress", "open"] as const;
 
 export function Board({ held, workspace }: Props) {
-	const { swarm } = held.data;
+	const { swarm, flow } = held.data;
 	const { t } = useMessages(messages);
 	const agent = useSessionAgent(sessionOf(workspace), AGENT_READ);
 	const session = agent.kind === "ready" ? agent.held.data : undefined;
@@ -75,6 +77,7 @@ export function Board({ held, workspace }: Props) {
 	) : null;
 	const left = LEFT.flatMap((status) => swarm.tasks.filter((task) => task.status === status));
 	const done = swarm.tasks.filter(({ status }) => status === "done");
+	const changes = hasChanges(flow);
 	return (
 		<div className={styles.board} data-swarm-board="">
 			<div className={styles.head}>
@@ -120,12 +123,16 @@ export function Board({ held, workspace }: Props) {
 				onValueChange={(tab, { event }) => {
 					if (!slid(event)) setPicked(tab);
 				}}
-				value={picked ?? (draft ? "members" : "board")}
+				value={(picked === "changes" && !changes ? undefined : picked) ?? (draft ? "members" : "board")}
 			>
 				<Tabs.List aria-label={t("kindTitle")}>
 					<Tabs.Tab value="board">{t("board")}</Tabs.Tab>
 					<Tabs.Tab value="members">{t("members")}</Tabs.Tab>
 					<Tabs.Tab value="graph">{t("graph")}</Tabs.Tab>
+					{/* Last: it comes and goes, and moves no other. */}
+					{changes ? (
+						<Tabs.Tab value="changes">{t("changes", decide === undefined ? 0 : waitingIn(flow))}</Tabs.Tab>
+					) : null}
 					<Tabs.Indicator />
 				</Tabs.List>
 				<Tabs.Panel className={styles.panel} value="board">
@@ -168,6 +175,11 @@ export function Board({ held, workspace }: Props) {
 						notes={swarm.notes}
 					/>
 				</Tabs.Panel>
+				{changes ? (
+					<Tabs.Panel className={styles.panel} value="changes">
+						<Changes decide={decide} flow={flow} />
+					</Tabs.Panel>
+				) : null}
 			</Tabs.Root>
 		</div>
 	);
@@ -314,7 +326,7 @@ function Fold({
 	);
 }
 
-type Decide = NonNullable<Props["held"]["can"]["decide"]>;
+export type Decide = NonNullable<Props["held"]["can"]["decide"]>;
 
 /** After a change of what the buttons offer, a second press of a double one may still come: it was meant for before. */
 const CALM_MS = 800;

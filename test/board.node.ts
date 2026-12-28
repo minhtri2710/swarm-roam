@@ -54,6 +54,9 @@ export async function talkedIn(team: WorkspaceId, working?: string): Promise<Wor
 	}, context);
 }
 
+/** What only a person may call. */
+const PEOPLE = ["approve", "decideWorkflow", "decideStage", "dropChange"];
+
 export type Act = readonly [method: string, args: unknown];
 
 /** Calls `thing`'s methods, one after the other: a person's as the owner, the agents' as server code. */
@@ -61,7 +64,7 @@ export async function act(workspace: WorkspaceId, thing: SwarmId, acts: readonly
 	const server = caseServer();
 	const person = await server.client(await owner(server, context), context);
 	for (const [method, args] of acts) {
-		const by = method === "approve" ? person : server.host;
+		const by = PEOPLE.includes(method) ? person : server.host;
 		await by.root(async (ctx) => {
 			const ref = await ctx.get(SwarmKind.contract, { workspace, thing });
 			const calls = { ...withTicks(ref, "work"), ...withTicks(ref, "decide") } as unknown as Readonly<

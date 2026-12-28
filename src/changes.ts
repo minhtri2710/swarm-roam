@@ -164,7 +164,7 @@ export function acts(stages: readonly Stage[], name: string): boolean {
 	);
 }
 
-const isPush = ({ commands, branch }: Pick<Stage, "commands" | "branch">) =>
+export const isPush = ({ commands, branch }: Pick<Stage, "commands" | "branch">) =>
 	branch !== undefined || commands?.some((command) => /\bpush\b/.test(command)) === true;
 /** A push address without who signs in. */
 const place = ({ address }: Push) => address.replace(/^([a-z][a-z\d+.-]*:\/\/)?[^/@]*@/i, "$1");

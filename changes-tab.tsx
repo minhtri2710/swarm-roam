@@ -1,0 +1,540 @@
+// The board's tab of changes: what a person decides first, then where each change stands on its way.
+import { Button, ControlAndLabel, Text, TextArea } from "@earendil-works/elanor-react";
+import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import styles from "./board.module.css";
+import type { Decide } from "./board.tsx";
+import type { ChangeView, Evidence, FlowView, Stage, Target, Workflow } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { isPush } from "./src/changes.ts";
+import { compared, linesOf } from "./src/lines.ts";
+
+const short = (sha: string) => sha.slice(0, 7);
+const needsPerson = ({ needs }: ChangeView) => needs === "approval" || needs === "decision";
+const proposals = ({ workflows }: FlowView) => workflows.filter(({ status }) => status === "proposed");
+
+export const hasChanges = (flow: FlowView) =>
+	flow.changes.length > 0 || proposals(flow).length > 0 || flow.kept !== undefined;
+/** How many things on the tab wait for a person. */
+export const waitingIn = (flow: FlowView) => flow.changes.filter(needsPerson).length + proposals(flow).length;
+
+const CALM_MS = 800;
+
+/**
+ * For the buttons in `place`: whether a press comes too soon after `offer` changed, or after the buttons moved, so that it
+ * was meant for something else. It measures the row, since a press makes the button itself larger for a moment.
+ */
+function useSteady(offer: string) {
+	const place = useRef<HTMLDivElement>(null);
+	const at = useRef("");
+	const moved = useRef(0);
+	const offered = useRef(0);
+	const note = () => {
+		const row = place.current!.getBoundingClientRect();
+		const board = place.current!.closest("[data-swarm-board]")!.getBoundingClientRect();
+		// Down the page from the board's top: a person's own scrolling is no move.
+		const now = `${Math.round(row.left)} ${Math.round(row.top - board.top)}`;
+		if (now !== at.current) moved.current = performance.now();
+		at.current = now;
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the time of each change of the offer
+	useLayoutEffect(() => {
+		offered.current = performance.now();
+	}, [offer]);
+	useLayoutEffect(note);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it reads only what stays
+	useLayoutEffect(() => {
+		const observer = new ResizeObserver(note);
+		observer.observe(place.current!.closest("[data-swarm-board]")!);
+		return () => observer.disconnect();
+	}, []);
+	const tooSoon = ({ timeStamp, detail }: MouseEvent) =>
+		timeStamp - offered.current < CALM_MS ||
+		// The keyboard's press has no place.
+		(detail !== 0 && timeStamp - moved.current < CALM_MS);
+	return { place, tooSoon };
+}
+
+/** Keeps the keyboard's place when the button it pressed is gone: on its change, or on the list. */
+function useKept() {
+	const list = useRef<HTMLDivElement>(null);
+	const pressed = useRef<{ readonly button: Element; readonly row: string | undefined }>(undefined);
+	useLayoutEffect(() => {
+		const last = pressed.current;
+		if (last === undefined || last.button.isConnected) return;
+		pressed.current = undefined;
+		if (document.activeElement !== document.body) return;
+		const row = list.current!.querySelector<HTMLElement>(`[data-swarm-change="${last.row}"] summary`);
+		row?.focus({ preventScroll: true });
+		// One that is done or dropped is folded away.
+		if (document.activeElement === document.body) list.current!.focus({ preventScroll: true });
+	});
+	const onClickCapture = ({ target }: MouseEvent) => {
+		const button = (target as Element).closest("button");
+		if (button === null) return;
+		const row = button.closest<HTMLElement>("[data-swarm-change]")?.dataset.swarmChange;
+		pressed.current = { button, row };
+	};
+	return { list, onClickCapture };
+}
+
+export function Changes({ flow, decide }: { readonly flow: FlowView; readonly decide: Decide | undefined }) {
+	const { t } = useMessages(messages);
+	const open = flow.changes.filter(({ status }) => status === "open");
+	const closed = flow.changes.filter(({ status }) => status !== "open");
+	const titleOf = (n: number) => flow.changes.find((change) => change.n === n)?.title ?? `${n}`;
+	const { list, onClickCapture } = useKept();
+	const row = (change: ChangeView) => <ChangeRow change={change} decide={decide} key={change.n} titleOf={titleOf} />;
+	return (
+		<div onClickCapture={onClickCapture} ref={list} tabIndex={-1}>
+			{/* One list: a change that no longer waits for a person moves, and stays as it was opened. */}
+			{[
+				...open.filter(needsPerson).map(row),
+				...proposals(flow).map((workflow) => (
+					<Proposal
+						before={flow.workflows.findLast(
+							({ name, status }) => name === workflow.name && status === "accepted",
+						)}
+						decide={decide}
+						key={`${workflow.name} ${workflow.version}`}
+						workflow={workflow}
+					/>
+				)),
+				...open.filter((change) => !needsPerson(change)).map(row),
+			]}
+			{closed.length === 0 ? null : (
+				<details>
+					<summary>{t("changesClosed", closed.length)}</summary>
+					{closed.map(row)}
+				</details>
+			)}
+			{flow.kept?.map(({ path, why }) => (
+				<Text className={styles.text} key={path}>
+					{t("keptFolder", path, why)}
+				</Text>
+			))}
+			<Text className={styles.faded}>{t("changesLimit")}</Text>
+			<details>
+				<summary>{t("limits")}</summary>
+				<ul className={styles.list}>
+					{(["limitPackages", "limitFiles", "limitPath", "limitPlugins"] as const).map((key) => (
+						<li key={key}>{t(key)}</li>
+					))}
+				</ul>
+			</details>
+		</div>
+	);
+}
+
+function useWaits() {
+	const { t } = useMessages(messages);
+	return ({ needs, run, at, stages, commits, evidence, blockers }: ChangeView, titleOf: (n: number) => string) => {
+		const sha = commits.at(-1)?.sha;
+		switch (needs) {
+			case undefined:
+			case "approval":
+				return undefined;
+			case "commit":
+				return t("needsCommit");
+			case "fix":
+				return t(
+					evidence.some(({ kind, commit }) => kind === "sentBack" && commit === sha) ? "needsFixBack" : "needsFix",
+				);
+			case "decision":
+				return t("needsDecision");
+			case "changes":
+				return t("needsChanges", blockers.map(titleOf).join(", "));
+			case "stage": {
+				if (run !== undefined) {
+					if (!run.started) return t(run.heavy ? "runHeavy" : "runWaits");
+					if (run.reading) return t("runReads");
+					return t(run.lane ? "runLane" : "runNow");
+				}
+				const { by, commands } = stages[at!]!;
+				if (by === "maker") return t("needsMaker", commits.at(-1)!.by);
+				if (by === "judge") return t("needsJudge");
+				if (by === "coordinator") return t("needsCoordinator");
+				return t(commands === undefined ? "needsAnswer" : "needsRun");
+			}
+		}
+	};
+}
+
+function ChangeRow({
+	change,
+	decide,
+	titleOf,
+}: {
+	readonly change: ChangeView;
+	readonly decide: Decide | undefined;
+	readonly titleOf: (n: number) => string;
+}) {
+	const { t } = useMessages(messages);
+	const waits = useWaits();
+	const { n, title, at, stages, commits, status, needs, blockers, packagesChanged } = change;
+	const newest = commits.at(-1);
+	const stage = at === undefined ? undefined : stages[at];
+	const words = [
+		...(stage === undefined
+			? [t(status === "done" ? "changeDone" : "changeDropped")]
+			: [t("stageAt", stage.name, at! + 1, stages.length)]),
+		...(newest === undefined ? [] : [short(newest.sha), t("linesChanged", newest.lines)]),
+		waits(change, titleOf),
+	].filter((word) => word !== undefined);
+	return (
+		<div className={styles.change} data-swarm-change={n}>
+			<details>
+				<summary>
+					<strong>{title}</strong>
+					{decide !== undefined && needsPerson(change) ? (
+						<span className={styles.badge}>{t("needsYou")}</span>
+					) : null}
+				</summary>
+				<Stages change={change} />
+			</details>
+			<Text className={styles.faded}>{words.join(" · ")}</Text>
+			{blockers.length === 0 || needs === "changes" ? null : (
+				<Text className={styles.faded}>{t("changeAfter", blockers.map(titleOf).join(", "))}</Text>
+			)}
+			{packagesChanged ? <Text>{t("packagesChanged")}</Text> : null}
+			{status !== "open" ? null : <Decision change={change} decide={decide} stage={stage!} titleOf={titleOf} />}
+		</div>
+	);
+}
+
+/** What a person decides on `change` now, and what exactly that is about. */
+function Decision({
+	change,
+	stage,
+	decide,
+	titleOf,
+}: {
+	readonly titleOf: (n: number) => string;
+	readonly change: ChangeView;
+	readonly stage: Stage;
+	readonly decide: Decide | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const action = useAction(decide);
+	const { n, needs, folder, commits, evidence, mayHaveRun = false, lost = [], arrived, settingsChanged } = change;
+	const everywhere =
+		arrived !== undefined && arrived.states.length > 0 && arrived.states.every((one) => one === "there");
+	const newest = commits.at(-1);
+	const shown = {
+		...{ change: n, stage: stage.name, commit: newest?.sha ?? "", seen: evidence.at(-1)?.n ?? 0 },
+		...{ folder, pushes: newest?.pushes ?? [], commands: stage.commands ?? [] },
+		settings: newest?.settings ?? { id: "", keys: [], odd: [] },
+		lost: lost.map(({ run }) => run),
+		...(stage.branch === undefined ? {} : { branch: stage.branch }),
+	};
+	/** What was on the page when Send back was pressed: the note is about that, whatever comes meanwhile. */
+	const [back, setBack] = useState<typeof shown>();
+	const [note, setNote] = useState("");
+	const { place, tooSoon } = useSteady(
+		`${needs} ${mayHaveRun} ${arrived?.states} ${back !== undefined} ${JSON.stringify(shown)}`,
+	);
+
+	const press = (act: () => unknown) => (event: MouseEvent<HTMLElement>) => {
+		if (!tooSoon(event)) void act();
+	};
+	const send = (decision: Exclude<Evidence["kind"], "result">, on = shown, more: { note?: string } = {}) =>
+		action.run((ctx) => decide!.decideStage({ ...on, ...more, decision }, ctx));
+	const sendBack = async () => {
+		const text = note.trim();
+		const sent = await send("sentBack", back, text === "" ? {} : { note: text });
+		if (sent.kind === "done") close();
+	};
+	const close = () => {
+		setBack(undefined);
+		setNote("");
+	};
+	const drop = (
+		<Button
+			hierarchy="tertiary"
+			key="drop"
+			onClick={press(() => action.run((ctx) => decide!.dropChange({ change: n }, ctx)))}
+			pending={action.pending}
+		>
+			{t("dropChange")}
+		</Button>
+	);
+	const buttons = (): ReactNode => {
+		if (decide === undefined) return null;
+		if (back !== undefined)
+			return (
+				<>
+					<Button key="send" onClick={press(sendBack)} pending={action.pending}>
+						{t("sendBack")}
+					</Button>
+					<Button hierarchy="tertiary" key="cancel" onClick={press(close)}>
+						{t("cancel")}
+					</Button>
+				</>
+			);
+		if (needs === "approval")
+			return (
+				<>
+					<Button key="approve" onClick={press(() => send("approved"))} pending={action.pending}>
+						{t(lost.some((one) => one.change === n) ? "approveAgain" : "approveStage", stage.name)}
+					</Button>
+					<Button hierarchy="secondary" key="back" onClick={press(() => setBack(shown))} pending={action.pending}>
+						{t("sendBack")}
+					</Button>
+					{everywhere ? (
+						<Button
+							hierarchy="secondary"
+							key="arrived"
+							onClick={press(() => send("arrived"))}
+							pending={action.pending}
+						>
+							{t("letPass")}
+						</Button>
+					) : null}
+				</>
+			);
+		if (needs === "decision")
+			return (
+				<>
+					<Button key="on" onClick={press(() => send("goOn"))} pending={action.pending}>
+						{t("goOn")}
+					</Button>
+					{drop}
+				</>
+			);
+		return null;
+	};
+	return (
+		<>
+			{needs === "approval" && stage.commands !== undefined ? (
+				<What arrived={arrived} commit={shown.commit} target={shown} />
+			) : null}
+			{needs === "approval" && stage.items !== undefined ? <Items items={stage.items} /> : null}
+			{mayHaveRun ? (
+				<>
+					<Text className={styles.failed}>
+						{t(isPush(stage) ? "mayBePushed" : "mayHaveRun", short(shown.commit))}
+					</Text>
+					<ul className={styles.list}>
+						{lost.map((one) => (
+							<li key={one.run}>
+								{t("lostRun", titleOf(one.change), one.stage, one.at)}
+								<pre className={styles.lines}>{one.commands.join("\n")}</pre>
+							</li>
+						))}
+					</ul>
+					<Text>{t("lostSettle")}</Text>
+				</>
+			) : null}
+			{settingsChanged === undefined ? null : (
+				<Text className={styles.failed}>{t("settingsChanged", settingsChanged.join(", "))}</Text>
+			)}
+			{back === undefined ? null : (
+				<ControlAndLabel label={t("sendBackWhy", short(back.commit))}>
+					<TextArea autoFocus maxLength={2000} onValueChange={setNote} rows={3} value={note} />
+				</ControlAndLabel>
+			)}
+			<div className={styles.actions} ref={place}>
+				{buttons()}
+			</div>
+			<ErrorLine text={action.error} />
+		</>
+	);
+}
+
+/** Never cut: an approval holds for all of it. */
+function What({
+	target: { folder, pushes, commands, branch, settings },
+	commit,
+	arrived,
+}: {
+	readonly target: Target;
+	readonly commit: string;
+	readonly arrived: ChangeView["arrived"];
+}) {
+	const { t } = useMessages(messages);
+	return (
+		<>
+			<dl className={styles.target}>
+				<dt>{t("targetFolder")}</dt>
+				<dd>{folder}</dd>
+				<dt>{t("targetPushes")}</dt>
+				<dd>
+					{pushes.map(({ address, id }, index) => (
+						<div key={id}>
+							{address}
+							{arrived?.states[index] === undefined ? null : (
+								<strong> {t("arrivedState", arrived.states[index], short(commit), arrived.at)}</strong>
+							)}
+						</div>
+					))}
+				</dd>
+				{branch === undefined ? null : (
+					<>
+						<dt>{t("targetBranch")}</dt>
+						<dd>{branch}</dd>
+					</>
+				)}
+				<dt>{t("targetCommands")}</dt>
+				<dd>
+					<code>{commands.join("\n")}</code>
+				</dd>
+				{settings.odd.length === 0 ? null : (
+					<>
+						<dt>{t("targetSettings")}</dt>
+						<dd>
+							{settings.odd.join(", ")}
+							<div className={styles.faded}>{t("settingsFiles")}</div>
+						</dd>
+					</>
+				)}
+			</dl>
+			{branch === undefined ? <Text>{t("notChecked")}</Text> : null}
+		</>
+	);
+}
+
+const Items = ({ items }: { readonly items: readonly string[] }) => (
+	<ul className={styles.list}>
+		{items.map((item) => (
+			<li key={item}>{item}</li>
+		))}
+	</ul>
+);
+
+function Stages({ change: { stages, evidence, commits } }: { readonly change: ChangeView }) {
+	const { t } = useMessages(messages);
+	const newest = commits.at(-1)?.sha;
+	const earlier = evidence.filter(({ commit }) => commit !== newest);
+	return (
+		<>
+			<ol className={styles.list}>
+				{stages.map(({ name, approval, branch, commands }) => (
+					<li key={name}>
+						{name}
+						{evidence
+							.filter(({ commit, stage }) => commit === newest && stage === name)
+							.map((one) => (
+								<Said key={one.n} one={one} />
+							))}
+						{approval &&
+						commands !== undefined &&
+						branch === undefined &&
+						evidence.some(
+							(one) => one.commit === newest && one.stage === name && one.kind === "result" && one.pass,
+						) ? (
+							<Text className={styles.faded}>{t("notChecked")}</Text>
+						) : null}
+					</li>
+				))}
+			</ol>
+			{earlier.length === 0 ? null : (
+				<details>
+					<summary>{t("earlierCommits")}</summary>
+					{earlier.map((one) => (
+						<div key={one.n}>
+							<Text>
+								{short(one.commit)} · {one.stage}
+							</Text>
+							<Said one={one} />
+						</div>
+					))}
+				</details>
+			)}
+		</>
+	);
+}
+
+/** One answer, run or decision. What an agent answered is marked as its word. */
+function Said({ one: { kind, pass, by, at, note, answers, exitCode, output, command } }: { readonly one: Evidence }) {
+	const { t } = useMessages(messages);
+	const words = () => {
+		if (kind !== "result") return t(kind === "goOn" ? "goneOn" : kind === "arrived" ? "letPassed" : kind, by);
+		if (answers !== undefined) return t(pass ? "saysPassed" : "saysFailed", by);
+		if (pass) return t("ranPassed");
+		return exitCode === null ? t("ranLate") : t("ranFailed", exitCode ?? 0);
+	};
+	return (
+		<>
+			<Text className={pass ? styles.passed : styles.failed}>
+				{words()} <span className={styles.faded}>{t("when", at)}</span>
+			</Text>
+			{note === undefined ? null : <Text className={styles.text}>{note}</Text>}
+			{answers === undefined ? null : (
+				<ul className={styles.list}>
+					{answers.map(({ item, answer, note }) => (
+						<li key={item}>
+							{item}: {t(answer === "n/a" ? "answerNone" : answer === "pass" ? "answerPass" : "answerFail")}
+							{note === undefined ? "" : ` (${note})`}
+						</li>
+					))}
+				</ul>
+			)}
+			{/* What a pass says is only what Swarm notes on it. */}
+			{pass && output ? <Text className={styles.text}>{output}</Text> : null}
+			{pass || kind !== "result" || answers !== undefined ? null : (
+				<pre className={styles.output}>{[`$ ${command}`, output].filter(Boolean).join("\n")}</pre>
+			)}
+		</>
+	);
+}
+
+/** A workflow an agent proposes, with every line it adds to or takes from the accepted one. */
+function Proposal({
+	workflow: { name, version, why, stages, proposedBy },
+	before,
+	decide,
+}: {
+	readonly workflow: Workflow;
+	readonly before: Workflow | undefined;
+	readonly decide: Decide | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const action = useAction(decide);
+	const { place, tooSoon } = useSteady(`${before?.version}`);
+	const words = ({ by, heavy, minutes, waits, approval, onFail, commands, branch }: Stage) => [
+		t("stageBy", by),
+		...(branch === undefined ? [] : [t("stageBranch", branch)]),
+		...(commands === undefined ? [] : [t("stageMinutes", minutes ?? 10)]),
+		...(heavy ? [t("stageHeavy")] : []),
+		...(waits ? [t("stageWaits")] : []),
+		...(approval ? [t("stageApproval")] : []),
+		t(onFail === "fix" ? "stageFix" : "stageRetry"),
+	];
+	const next = linesOf(stages, words);
+	const lines = compared(before === undefined ? next : linesOf(before.stages, words), next);
+	const press = (accept: boolean) => (event: MouseEvent<HTMLElement>) => {
+		if (!tooSoon(event)) void action.run((ctx) => decide!.decideWorkflow({ name, version, accept }, ctx));
+	};
+	return (
+		<div className={styles.change} data-swarm-proposal={name}>
+			<div>
+				<strong>{t(before === undefined ? "proposalNew" : "proposalChange", name)}</strong>
+				{decide === undefined ? null : <span className={styles.badge}>{t("needsYou")}</span>}
+			</div>
+			<Text className={styles.text}>{t("proposalWhy", proposedBy, why)}</Text>
+			<pre className={styles.lines}>
+				{lines.map(({ kind, text }, index) => {
+					const Mark = kind === "added" ? "ins" : kind === "removed" ? "del" : "span";
+					const mark = before === undefined ? "" : kind === "added" ? "+ " : kind === "removed" ? "− " : "  ";
+					return (
+						// biome-ignore lint/suspicious/noArrayIndexKey: two lines may be alike, and none has a state
+						<Mark key={index}>{`${mark}${text}\n`}</Mark>
+					);
+				})}
+			</pre>
+			<div className={styles.actions} ref={place}>
+				{decide === undefined ? null : (
+					<>
+						<Button onClick={press(true)} pending={action.pending}>
+							{t("accept")}
+						</Button>
+						<Button hierarchy="secondary" onClick={press(false)} pending={action.pending}>
+							{t("decline")}
+						</Button>
+					</>
+				)}
+			</div>
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}

@@ -6,6 +6,10 @@
   them, and each change then goes from a commit to its last stage in that order: checklists, commands in a clean checkout,
   a judge who submitted none of it, and your approval of the exact commit where a stage asks for one. A new commit begins
   again. Agents have three more tools for it: `workflow`, `change` and `stage`.
+- The board has a tab **Changes** once there are any. It shows what waits for you first, and beside each button exactly
+  what it is about: commit, repository, push addresses, commands, and each run that began and gave no result. A press
+  within 0.8 seconds after that changed or moved does nothing. A proposed workflow shows every line it adds or takes away.
+- The board, its card and its settings also speak Vietnamese.
 - Commands marked heavy run one at a time on this Pi: through the Lane plugin where the agent has its tool, otherwise by
   Swarm itself.
 - A swarm with open changes can't be finished.

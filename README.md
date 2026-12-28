@@ -20,6 +20,8 @@ subagents.
      posts, newest first.
    - **Members**: who they are, and their briefs.
    - **Graph**: who posted to whom.
+   - **Changes**, once there are any: what waits for you first, with its count on the tab, then the others in their order.
+     A change opens to its stages, answers and failed output. See [Changes and their workflow](#changes-and-their-workflow).
 
    **Stop members** stops them and takes the approval back. Members not started yet wait until you approve again. A stop
    that a restart of Pi cut off is carried out once Pi runs again. Whoever may decide on the board may stop a swarm, also
@@ -82,7 +84,7 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   changed since your approval, nothing runs: the change names the settings by their keys, and you approve again. The copy
   lies in the stage's repository, readable only by you, and goes with it. Of a killed worker or server Swarm clears it
   within seconds, or once it starts again; a folder it can't prove to be its own, or can't
-  delete at a second try, stays, and the server's log says so. For a stage on another machine than this Pi's that is not
+  delete at a second try, stays. The **Changes** tab then shows its path and why: it may hold a password, so delete it once nothing uses it. For a stage on another machine than this Pi's that is not
   tested: its folder may stay there, and what runs in it may go on. A sign-in that only the repository's own settings name is not in it: a push that fails
   then says so. Set it in your global settings.
 - Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files
