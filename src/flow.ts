@@ -530,7 +530,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 						const states = lookOf(change, arrived);
 						if (states.some((one) => one !== "there")) {
 							// It keeps counting as one that may have run.
-							begun.arrived = { at: Date.now(), states };
+							begun.arrived = { at: Date.now(), change: begun.change, stage: begun.stage, states };
 							return;
 						}
 					}
@@ -551,7 +551,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			looked: async ({ doing, arrived }: { doing: Doing; arrived: Arrived }, ctx: Call) => {
 				await change((next) => {
 					const { one, begun } = looksAt(next, doing);
-					begun.arrived = { at: Date.now(), states: lookOf(one, arrived) };
+					begun.arrived = { at: Date.now(), change: one.n, stage: doing.stage, states: lookOf(one, arrived) };
 				}, ctx);
 				return null;
 			},

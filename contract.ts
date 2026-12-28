@@ -227,7 +227,8 @@ const TARGET = {
 /** Whether each push address has the commit, in their order; `unknown`: it could not be asked. */
 const Arrived = arr(oneOf("there", "missing", "unknown"), { max: 20 });
 export type Arrived = Static<typeof Arrived>;
-const Look = obj({ at: int(), states: Arrived });
+/** `change`, `stage`: whose branch was looked for. */
+const Look = obj({ at: int(), change: int(), stage: str(), states: Arrived });
 export const Target = obj(TARGET);
 export type Target = Static<typeof Target>;
 

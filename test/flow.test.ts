@@ -922,3 +922,49 @@ it("says that git settings put back still need a new approval", async () => {
 	await assert.rejects(begin(other), /approves it anew, also once they are put back/);
 	await assert.rejects(begin(ORIGIN.settings), /approval/);
 });
+
+/** Has a person accept workflow `name` of one stage with `command`, which comes with the push. */
+async function oneStage(swarm: SwarmId, name: string, stage: string, command: string, branch?: string) {
+	const only = { name: stage, by: "anyone" as const, commands: [command], ...(branch && { branch }) };
+	const version = await propose(swarm, name, [{ ...only, waits: true, onFail: "retry" }]);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name, version, accept: true }, ctx));
+}
+const viewed = async (swarm: SwarmId, change: number) => (await flowOf(swarm)).changes.find(({ n }) => n === change)!;
+/** Opens change `n` under `workflow` with commit `sha`; what can be done with its stage. */
+async function opened(swarm: SwarmId, n: number, workflow: string, sha: string) {
+	await agents(swarm, (work, ctx) => work.openChange({ title: "T", folder: "/repo", workflow, after: [] }, ctx));
+	await submit(swarm, sha, n);
+	const { name, commands = [], branch } = (await viewed(swarm, n)).stages[0]!;
+	const target = { ...TARGET, commands, ...(branch && { branch }) };
+	const doing = { change: n, stage: name, commit: sha, caller: caller("ann") };
+	return {
+		begin: (run: string) => agents(swarm, (work, ctx) => work.begin({ run, doing, target }, ctx)),
+		found: (state: "there" | "missing") =>
+			agents(swarm, (work, ctx) => work.looked({ doing, arrived: [state] }, ctx)),
+		decide: async (decision: "approved" | "arrived") => {
+			const seen = (await viewed(swarm, n)).evidence.at(-1)?.n ?? 0;
+			const what = { change: n, stage: name, commit: sha, seen, ...target, decision };
+			await as(boss, swarm, (decide, ctx) => decide.decideStage(what, ctx));
+		},
+		now: async () => {
+			const { needs, mayHaveRun = false } = await viewed(swarm, n);
+			return [needs, mayHaveRun];
+		},
+	};
+}
+
+it("lets a look at one branch pass no stage that pushes to another", async () => {
+	const swarm = await working("Two branches");
+	await oneStage(swarm, "ToMain", "Push", "git push", "main");
+	await oneStage(swarm, "ToOther", "Send", "git push origin HEAD:other", "other");
+	const main = await opened(swarm, 2, "ToMain", "e1");
+	await main.begin("r2");
+	const other = await opened(swarm, 3, "ToOther", "e1");
+	await other.found("there");
+	assert.deepEqual((await viewed(swarm, 3)).arrived?.states, ["there"]);
+	assert.equal((await viewed(swarm, 2)).arrived, undefined);
+	await assert.rejects(main.decide("arrived"), /doesn't wait for that/);
+	await main.found("there");
+	await main.decide("arrived");
+	assert.equal((await viewed(swarm, 2)).needs, undefined);
+});

@@ -187,6 +187,12 @@ export function sameWork(
 	return (sameAddress || repo === newest.repo) && (name === stage.name || sameCommands);
 }
 
+/** `begun` without a look made for another change or stage: that one's branch says nothing about this one's. */
+function ownLook(begun: Flow["begun"][number], { n }: Change, { name }: Stage): Flow["begun"][number] {
+	const { arrived, ...rest } = begun;
+	return arrived?.change === n && arrived.stage === name ? begun : rest;
+}
+
 type StagesOf = (change: Change) => readonly Stage[];
 const mustFix = (stages: readonly Stage[], name: string) =>
 	stages.find((stage) => stage.name === name)?.onFail === "fix";
@@ -256,7 +262,8 @@ export function standing(
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
-	const cut = lost.find((one) => sameWork(changes, change, stage, one));
+	const found = lost.find((one) => sameWork(changes, change, stage, one));
+	const cut = found && ownLook(found, change, stage);
 	const since = Math.max(stopped, cut?.n ?? 0);
 	const fixes = (one: Evidence) => one.kind === "result" && !one.pass && mustFix(stages, one.stage);
 	const needs = (): Need => {
