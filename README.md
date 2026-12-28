@@ -46,6 +46,25 @@ level you change later counts for members that start after that; those that run 
 goes before the level. Without Utils, when it doesn't answer, or when the level has no model the session may use, the
 member runs on the session's model, and the agent is told so.
 
+## Changes and their workflow
+
+For work that is pushed or released step by step, ask the agent to propose a workflow: named stages, each either a
+checklist or commands that must exit 0. Nothing goes through it before a person accepts it, who needs the right to edit
+Swarm's settings: a workflow holds for the whole Pi. A change keeps the version it began with.
+
+- A swarm has at most five open changes. Each goes on by itself, so one that is stuck holds up only those that wait for
+  it. Its folder can be another repository than the session's.
+- The stages go in their order, each for the newest commit. A new commit begins at the first again, and an approval
+  counts only for the commit it named.
+- A stage is for the maker, a judge, the coordinator or anyone. The judge is a verifier of the plan who submitted no
+  commit of the change. Agents can neither approve a stage nor accept a workflow.
+- After two failed commits a person has to say go on, then two more are allowed.
+- Commands run as in a check, each with the stage's time limit. Heavy ones run one at a time on this Pi: through the Lane
+  plugin where the agent has its tool, otherwise by Swarm, which knows only its own heavy commands.
+- A checklist is the agent's word. And an agent with `bash` can push without the plugin: only credentials it doesn't
+  have, or a rule of the git host, stop that.
+- No stage goes on while the plan isn't approved, and the swarm isn't finished while a change is open.
+
 ## The rules
 
 - A plan needs a verifier. Changing the plan asks for your approval again, unless swarms may start by themselves.
@@ -64,7 +83,7 @@ member runs on the session's model, and the agent is told so.
 - Worktrees start from the last commit: uncommitted changes are not in them. They live in `.pi/worktrees/` of the main
   checkout, which git ignores.
 - A check runs its commands with the checking agent's own `bash` tool, ten minutes each. Without `bash` (switched off, or
-  not among a subagent's tools), or when a plugin blocks the command, the check is refused and nothing is recorded.
+  not among a subagent's tools), or when a plugin blocks the command, the check is refused and nothing is recorded. A stage of a change can set another limit.
 - A plugin that judges `bash` commands sees `cd '<checkout>' || exit` on the line before the check's command.
 - "The verifier edits nothing" and "only the verifier judges" are instructions, not locks. So is that an agent doesn't
   finish a swarm you stopped to start another by itself.

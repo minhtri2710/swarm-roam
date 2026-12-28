@@ -43,6 +43,9 @@ const MAKING = "swarm start ";
 /** The check worktrees in use now, by this worker. */
 const checking = new Set<string>();
 
+/** Agents' folders and branches of swarm `swarm` carry the end of its id: the start of two made together is the same. */
+export const shortId = (swarm: string) => swarm.slice(-8);
+
 /** A git repository as an agent in `cwd` sees it. */
 export class Repo {
 	private readonly env: ExecutionEnv;
@@ -61,16 +64,16 @@ export class Repo {
 		this.main = main;
 	}
 
-	static async at(env: ExecutionEnv, context: Context): Promise<Repo> {
+	static async at(env: ExecutionEnv, context: Context, folder = env.cwd): Promise<Repo> {
 		const asked = async (flag: string) => {
 			const { code, stdout } = await run(
 				env,
 				["git", "rev-parse", "--path-format=absolute", flag],
-				env.cwd,
+				folder,
 				30,
 				context,
 			);
-			if (code !== 0) throw new Error(`${env.cwd} is in no git repository`);
+			if (code !== 0) throw new Error(`${folder} is in no git repository`);
 			return stdout.replace(/\n$/, "");
 		};
 		const top = await asked("--show-toplevel");
@@ -110,6 +113,18 @@ export class Repo {
 		const args = ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`];
 		const { code, stdout } = await this.ran(this.top, args);
 		return code === 0 ? stdout.trim() : undefined;
+	}
+
+	/** How many lines `sha` adds and removes since it left the remote's main branch, as last fetched. */
+	async lines(sha: string): Promise<number> {
+		for (const name of ["origin/HEAD", "origin/main", "origin/master"]) {
+			const main = await this.find(`refs/remotes/${name}`);
+			if (main === undefined) continue;
+			const stat = await this.git(this.top, "diff", "--numstat", `${main}...${sha}`);
+			// A binary file has "-" for both.
+			return (stat.match(/^\d+\t\d+/gm) ?? []).flatMap((line) => line.split("\t")).reduce((n, one) => n + +one, 0);
+		}
+		throw new Error(`${this.top} has no main branch of a remote named origin, which changes are pushed to`);
 	}
 
 	branch(name: string): Promise<string | undefined> {

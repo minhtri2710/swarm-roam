@@ -42,12 +42,16 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { swarmPlugin } from "./plugin.ts";
+import { FlowValue, flowOf } from "./src/flow.ts";
 import { EMPTY, revise, reviseAuto, unfinished } from "./src/plan.ts";
 import { checkText, migrated, named, post } from "./src/posts.ts";
-import { approvedText, stoppedText } from "./src/prompts.ts";
+import { approvedText, stoppedText, workflowText } from "./src/prompts.ts";
+import { ruled } from "./src/ruled.ts";
+import { serveRuns } from "./src/runs.ts";
 import { applyItems, type JudgedTask, judge } from "./src/tasks.ts";
 import { type Stop, serveUnstopped, Unstopped } from "./src/unstopped.ts";
 import { type Approval, serveUntold, Untold } from "./src/untold.ts";
+import { serveWorkflows, type Told, Workflows } from "./src/workflows.ts";
 
 type Call = Ctx<PiRoamPrincipal>;
 
@@ -83,15 +87,6 @@ const PLANNING = {
 	started: { args: <T extends object>(old: T) => ({ ...old, revision: UNKNOWN }) },
 };
 
-/** What the swarm's rules refuse, as the refusal of a call. */
-function ruled<T>(rule: () => T): T {
-	try {
-		return rule();
-	} catch (error) {
-		throw isChordError(error) ? error : invalid("args", (error as Error).message);
-	}
-}
-
 /** The things of `kind` in `workspace` and from above, nearest last. */
 async function shown(workspace: WorkspaceId, kind: KindName, root: Call) {
 	const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
@@ -126,13 +121,14 @@ const send = async (workspace: WorkspaceId, thing: SwarmId, id: string, text: st
 	);
 
 /** Refuses a person who may not write to the session's agent: an approval sets it to work. */
-async function maySend(workspace: WorkspaceId, ctx: Call): Promise<void> {
+async function maySend(workspace: WorkspaceId, ctx: Call): Promise<string> {
 	const { principal } = ctx;
 	if (principal?.kind !== "person") throw forbidden("Only a person approves");
 	const access = await ctx.get(SessionAccess, { session: sessionOf(workspace), callerKey: callerKey(principal) });
 	const answer = await until(access.answer, (now) => now !== undefined, ctx);
 	if (answer?.ticks.includes("send") !== true)
 		throw forbidden("You may not write to this session's agent", { message: messages.message("mayNotSend") });
+	return principal.name;
 }
 
 /** Carries out stop `id`: tells the coordinator, then stops the members, unless a person approved again meanwhile. */
@@ -169,7 +165,8 @@ async function stateOf(workspace: WorkspaceId, swarm: string, root: Call) {
 	if (row === undefined) return undefined;
 	const thing = idOf(SwarmKind, row)!;
 	const held = await root.get(SwarmKind.contract, { workspace, thing });
-	return { thing, now: withTicks(held, "read")!.swarm.value };
+	const { swarm: state, flow } = withTicks(held, "read")!;
+	return { thing, now: state.value, notices: flow.value.notices };
 }
 
 /** Tells an approval that a server left untold when it stopped, unless it was never saved or no longer stands. */
@@ -197,16 +194,35 @@ async function stopLeft(id: string, stop: Stop, root: Call): Promise<void> {
 	await (await root.get(Unstopped, {})).drop({ id }, root);
 }
 
+/** Tells a decision on a change that a server left untold when it stopped, unless it was never saved. */
+async function tellDecision(id: string, { swarm, workspace, workflow }: Told, root: Call): Promise<void> {
+	const store = await root.get(Workflows, {});
+	const found = await stateOf(workspace, swarm, root);
+	const decided = store.workflows.value.find(
+		(one) => one.name === workflow?.name && one.version === workflow.version && one.decidedBy !== undefined,
+	);
+	const text =
+		decided === undefined
+			? found?.notices.find((one) => one.id === id)?.text
+			: workflowText({ ...decided, accept: decided.status !== "declined" });
+	if (found !== undefined && text !== undefined && found.now.finished === undefined)
+		await send(workspace, found.thing, id, text, root);
+	await store.told({ id }, root);
+}
+
 export default defineFacet((host, facet) => {
 	serveRequestTypes(facet, [PlanCard]);
 	serveUntold(host);
 	serveUnstopped(host);
+	serveWorkflows(host);
+	serveRuns(host);
 	contribute(host, swarmPlugin.id("tell-left"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		self.onLive(async (live) => {
 			await runtime.value.host.root(async (root) => {
 				const left = Object.entries((await root.get(Untold, {})).approvals.value);
 				const stops = Object.entries((await root.get(Unstopped, {})).stops.value);
+				const decisions = Object.entries((await root.get(Workflows, {})).telling.value);
 				await Promise.all([
 					...left.map(([id, approval]) =>
 						tellLeft(id, approval, root).catch((error) => {
@@ -221,6 +237,12 @@ export default defineFacet((host, facet) => {
 								reportError("swarm: carrying out a stop left by a stopped server", error, live);
 						}),
 					),
+					...decisions.map(([id, decision]) =>
+						tellDecision(id, decision, root).catch((error) => {
+							if (live.abortSignal?.aborted !== true)
+								reportError("swarm: telling a decision left by a stopped server", error, live);
+						}),
+					),
 				]);
 			}, live);
 		});
@@ -230,7 +252,7 @@ export default defineFacet((host, facet) => {
 	/** The approvals being saved, by swarm: the next waits, so that only the one that is saved has an entry. */
 	const saving = new Map<SwarmId, Promise<unknown>>();
 	thingServer(host, SwarmKind, {
-		values: [State],
+		values: [State, FlowValue],
 		accepts: {
 			1: {
 				state: {
@@ -243,6 +265,8 @@ export default defineFacet((host, facet) => {
 			},
 			2: { state: { swarm: withoutLevels }, methods: PLANNING },
 			3: { state: { swarm: withoutLevels }, methods: { ...PLANNING, planAuto: ARGS } },
+			// Version 5 only added members.
+			4: {},
 		},
 		making: async ({ thing, workspace, input }, ctx) => {
 			const state = copy(EMPTY);
@@ -287,7 +311,18 @@ export default defineFacet((host, facet) => {
 					throw invalid("args", "This swarm is in no session here", { message: messages.message("noSession") });
 			};
 
+			const flow = flowOf({
+				...{ self, thing, workspace },
+				swarm: () => state.value.value,
+				mayDecideHere: async (ctx) => {
+					await livesHere(ctx);
+					return maySend(workspace, ctx);
+				},
+				tell: (id, text) => tell(id, text, BACKGROUND_CONTEXT),
+			});
+
 			return {
+				...flow.members,
 				swarm: () => state.value,
 				approve: async ({ revision }, ctx) => {
 					await livesHere(ctx);
@@ -506,6 +541,8 @@ export default defineFacet((host, facet) => {
 						unfinishedOnly(now);
 						const why = unfinished(now);
 						if (why !== undefined) throw new Error(why);
+						const open = flow.openChanges();
+						if (open.length > 0) throw new Error(`These changes are still open: ${open.join(", ")}`);
 						now.finished = summary;
 						post(now, COORDINATOR, [], `Finished: ${summary}`);
 					});

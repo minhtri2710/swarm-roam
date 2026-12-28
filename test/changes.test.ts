@@ -25,7 +25,7 @@ const STAGES: Stage[] = [
 	{ name: "Load", by: "coordinator", items: ["loaded"], approval: true, onFail: "retry" },
 ];
 const FLOW: Workflow = {
-	...{ name: "Release", version: 1, stages: STAGES, why: "", status: "accepted" },
+	...{ name: "Release", version: 1, stages: STAGES, why: "", swarm: "s", status: "accepted" },
 	...{ proposedBy: "coordinator", proposedAt: 1 },
 };
 const caller = (name: string, verifier = false): Caller => ({
@@ -48,7 +48,7 @@ function trial(after: number[] = [], others: Change[] = []) {
 	const evidence: Evidence[] = [];
 	const now = () => standing([one, ...others], one, STAGES, evidence);
 	const add = (kind: Evidence["kind"], pass: boolean, by: string, stage: string, sha: string) =>
-		evidence.push({ n: evidence.length + 1, commit: sha, stage, kind, pass, by, at: 1 });
+		evidence.push({ n: evidence.length + 1, change: 1, commit: sha, stage, kind, pass, by, at: 1 });
 	const newest = () => one.commits.at(-1)!.sha;
 	return {
 		now,
@@ -122,7 +122,7 @@ describe("the stages of a change", () => {
 		t.does("Judge", vera);
 		t.does("Suite", main);
 		assert.equal(t.where(), "Push approval");
-		assert.throws(() => t.submit("a1"), /was submitted before/);
+		assert.throws(() => t.submit("a1"), /old approvals would count again: make a new commit, an empty one will do/);
 		assert.throws(() => t.submit("a2"), /was submitted before/);
 	});
 

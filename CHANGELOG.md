@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- New: changes that go through a workflow. An agent proposes the stages, a person who may edit Swarm's settings accepts
+  them, and each change then goes from a commit to its last stage in that order: checklists, commands in a clean checkout,
+  a judge who submitted none of it, and your approval of the exact commit where a stage asks for one. A new commit begins
+  again. Agents have three more tools for it: `workflow`, `change` and `stage`.
+- Commands marked heavy run one at a time on this Pi: through the Lane plugin where the agent has its tool, otherwise by
+  Swarm itself.
+- A swarm with open changes can't be finished.
+- Changes and workflows are stored beside the swarm, whose own stored state stays as it was: a version without them still
+  opens it, and they are there again after you come back.
 - A plan that waits for you also comes as a card in the conversation and the Inbox, with **Approve and start**, **Not
   now** and **Open the board**. It approves only the plan it shows, and closes once that is approved or replaced.
 - After the plan's card moved sideways, as by dragging the divider beside the chat, its buttons take no press for 0.8

@@ -10,6 +10,7 @@ import {
 	opt,
 	type Reference,
 	type RegistryValue,
+	type SessionId,
 	type Static,
 	str,
 	type Workspace,
@@ -37,18 +38,16 @@ import {
 	Verdict,
 } from "../contract.ts";
 import type { PlanCards } from "./cards.ts";
-import { Repo } from "./git.ts";
+import { Repo, shortId } from "./git.ts";
 import { levelModel, unused } from "./levels.ts";
 import { memberTask } from "./prompts.ts";
 import { agentShell } from "./shell.ts";
+import { stageTools } from "./stages.ts";
 
 type Settings = RegistryValue<SessionSettings | undefined | null>;
 
 const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
 const NOTES_READ = 30;
-
-/** Agents' folders and branches of swarm `swarm` carry the end of its id: the start of two made together is the same. */
-const shortId = (swarm: string) => swarm.slice(-8);
 
 const open = (swarm: SwarmId, context: Context) =>
 	chord(async (ctx) => (await getThingWith(SwarmKind, swarm, "read", ctx)).swarm.value, context);
@@ -85,7 +84,12 @@ type Approval = {
 	readonly cards: PlanCards;
 };
 
-export function swarmTools(here: Reference<typeof Workspace>, settings: Settings, approval: Approval) {
+export function swarmTools(
+	here: Reference<typeof Workspace>,
+	settings: Settings,
+	approval: Approval,
+	session: () => SessionId,
+) {
 	/** The session's subagents by name, those not archived. */
 	const subagents = () => {
 		const now = settings.value;
@@ -441,9 +445,17 @@ export function swarmTools(here: Reference<typeof Workspace>, settings: Settings
 						}
 					}
 					await repo.dropChecks(shortId(swarm));
+					const { changes } = await chord(
+						async (ctx) => (await getThingWith(SwarmKind, swarm, "read", ctx)).flow.value,
+						context,
+					);
+					// A change's repository may be gone since.
+					for (const folder of new Set(changes.map((change) => change.folder)))
+						await (await Repo.at(api.env!, context, folder).catch(() => undefined))?.dropChecks(shortId(swarm));
 					await work(swarm, context, (to, ctx) => to.cleaned({ paths, branches }, ctx));
 					return answered({ removed: [...paths, ...branches], kept });
 				}),
 		}),
+		...stageTools(session, callerOf),
 	];
 }

@@ -13,6 +13,8 @@ import {
 	oneOf,
 	opt,
 	participant,
+	Server,
+	SessionId,
 	type Static,
 	str,
 	union,
@@ -151,12 +153,17 @@ export const Stage = obj({
 });
 export type Stage = Static<typeof Stage>;
 
-export const Workflow = obj({
+/** `why`: why it is proposed. */
+export const PROPOSAL = {
 	name: str({ min: 1, max: 60 }),
-	version: int({ min: 1 }),
 	stages: arr(Stage, { min: 1, max: 12 }),
-	/** Why it is proposed. */
 	why: str({ max: 2_000 }),
+};
+/** `swarm`: whose agent proposed it, and whose board asks. */
+export const Workflow = obj({
+	...PROPOSAL,
+	version: int({ min: 1 }),
+	swarm: str(),
 	status: oneOf("proposed", "accepted", "declined", "replaced"),
 	proposedBy: str(),
 	proposedAt: int(),
@@ -170,16 +177,19 @@ export const Commit = obj({ sha: str(), by: str(), conversation: ConversationKey
 export type Commit = Static<typeof Commit>;
 
 /** `after`: the changes that must be done first; `version`: of the workflow it began with, and keeps. */
-export const Change = obj({
+export const TITLE = str({ min: 1, max: 200 });
+export const FOLDER = str({ min: 1, max: 4_000 });
+const CHANGE = {
 	n: int(),
-	title: str({ min: 1, max: 200 }),
-	folder: str({ min: 1, max: 4_000 }),
+	title: TITLE,
+	folder: FOLDER,
 	workflow: str(),
 	version: int(),
 	after: arr(int()),
 	commits: arr(Commit),
 	status: oneOf("open", "done", "dropped"),
-});
+};
+export const Change = obj(CHANGE);
 export type Change = Static<typeof Change>;
 
 export const Answer = obj({
@@ -195,6 +205,7 @@ export type Answer = Static<typeof Answer>;
  */
 export const Evidence = obj({
 	n: int(),
+	change: int(),
 	commit: str(),
 	stage: str(),
 	kind: oneOf("result", "approved", "sentBack", "goOn"),
@@ -208,6 +219,39 @@ export const Evidence = obj({
 	output: opt(str()),
 });
 export type Evidence = Static<typeof Evidence>;
+
+const RunId = str({ min: 1, max: 64 });
+const DOING = { change: int(), stage: str(), commit: str() };
+const NOTICES = arr(obj({ id: str(), text: str() }));
+/** `begun`: the stages whose commands began and gave no result yet; `notices`: what the coordinator was told last. */
+export const Flow = obj({
+	changes: arr(Change),
+	evidence: arr(Evidence),
+	begun: arr(obj({ run: RunId, ...DOING, by: str() })),
+	notices: NOTICES,
+});
+export type Flow = Static<typeof Flow>;
+
+const RUN = { run: RunId, session: SessionId, swarm: str(), ...DOING, heavy: bool(), lane: bool() };
+/** A stage whose commands wait or run now. `ahead`: how many go first; `lane`: the Lane plugin runs them. */
+export const RunRow = obj({ ...RUN, ahead: int(), started: bool() });
+export type RunRow = Static<typeof RunRow>;
+
+/** `at`, `needs`: where an open change stands (`src/changes.ts`); `blockers`: the changes it still waits for. */
+export const ChangeView = obj({
+	...CHANGE,
+	stages: arr(Stage),
+	evidence: arr(Evidence),
+	at: opt(int()),
+	needs: opt(oneOf("commit", "fix", "decision", "changes", "approval", "stage")),
+	blockers: arr(int()),
+	run: opt(RunRow),
+});
+export type ChangeView = Static<typeof ChangeView>;
+
+/** `workflows`: the accepted ones, and what this swarm's agent proposes; `changes`: the open ones first, in their order. */
+export const FlowView = obj({ workflows: arr(Workflow), changes: arr(ChangeView), notices: NOTICES });
+export type FlowView = Static<typeof FlowView>;
 
 const By = str({ min: 1, max: 200 });
 export const Judged = obj({ unproven: opt(str()), notice: opt(str()) });
@@ -267,7 +311,7 @@ export const SwarmKindV3 = SwarmKindV1.evolve((e) => e.state("swarm", SwarmState
 		gives: ["read", "plan", "planAuto", "started", "setTasks", "note", "judge", "integrated", "cleaned", "finish"],
 	}),
 );
-export const SwarmKind = SwarmKindV3.evolve(
+export const SwarmKindV4 = SwarmKindV3.evolve(
 	(e) =>
 		e
 			.state("swarm", SwarmState)
@@ -278,6 +322,82 @@ export const SwarmKind = SwarmKindV3.evolve(
 			.args("started", obj({ revision: int(), base: opt(str()), members: arr(Member, { max: MAX_MEMBERS }) })),
 	{ input: Plan },
 );
+
+const Doing = obj({ ...DOING, caller: obj({ name: By, conversation: ConversationKey }) });
+export type Doing = Static<typeof Doing>;
+const After = arr(int(), { max: 50 });
+const Ran = obj({ pass: bool(), command: str(), exitCode: union([int(), nul()]), output: str({ max: 8_000 }) });
+
+/** Version 5: changes, and the workflow they go through. */
+export const SwarmKind = SwarmKindV4.evolve((e) =>
+	e
+		.addMembers({
+			state: { flow: FlowView },
+			methods: {
+				/** `stage`, `commit`: what the person saw; refused once it is another. */
+				decideStage: method(
+					obj({
+						...DOING,
+						decision: oneOf("approved", "sentBack", "goOn"),
+						note: opt(str({ max: 2_000 })),
+					}),
+				),
+				dropChange: method(obj({ change: int() })),
+				decideWorkflow: method(obj({ name: str(), version: int(), accept: bool() })),
+				propose: method(obj({ ...PROPOSAL, by: By }), int()),
+				openChange: method(obj({ title: TITLE, folder: FOLDER, after: After, workflow: opt(str()) }), int()),
+				updateChange: method(obj({ change: int(), after: opt(After), folder: opt(FOLDER) })),
+				submit: method(obj({ change: int(), sha: str(), lines: int(), by: By, conversation: ConversationKey })),
+				/** As `dropChange`, for agents. */
+				giveUp: method(obj({ change: int() })),
+				/** Answers whether they pass. */
+				answer: method(obj({ doing: Doing, answers: arr(Answer, { max: 20 }) }), bool()),
+				/** Refuses commands that may not begin now, before they wait for their turn. */
+				ready: method(Doing),
+				begin: method(obj({ run: RunId, doing: Doing })),
+				/** The result of a run that `begin` allowed. */
+				ran: method(obj({ run: RunId, result: Ran })),
+			},
+		})
+		.changeTick("read", { gives: ["swarm", "flow"] })
+		.changeTick("decide", {
+			gives: ["read", "approve", "edit", "stop", "decideStage", "dropChange", "decideWorkflow"],
+		})
+		.changeTick("work", {
+			gives: [
+				"read",
+				"plan",
+				"planAuto",
+				"started",
+				"setTasks",
+				"note",
+				"judge",
+				"integrated",
+				"cleaned",
+				"finish",
+				"propose",
+				"openChange",
+				"updateChange",
+				"submit",
+				"giveUp",
+				"answer",
+				"ready",
+				"begin",
+				"ran",
+			],
+		}),
+);
+
+/** A stage's place in the line, held by its session's own worker while its commands wait and run: it goes with the call. */
+export const Run = swarmPlugin.remote("run", {
+	version: 1,
+	params: RUN,
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { turn: obj({ ahead: int(), started: bool() }) },
+	/** Says that it starts now; false, and nothing may run, while another goes first. */
+	methods: { start: method(obj({}), bool()) },
+});
 
 export type SwarmId = IdOf<typeof SwarmKind>;
 

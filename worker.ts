@@ -1,6 +1,6 @@
 import { contribute, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { hook, section, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import { hook, section, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -18,6 +18,7 @@ export default defineFacet((host) => {
 	contribute(host, swarmPlugin.id("agents"), (self) => {
 		const settings = self.registry(SessionSettings);
 		const cards = new PlanCards(self);
+		const runtime = self.registry(WorkerRuntime);
 		let auto = () => false;
 		let waiting: () => readonly string[] = () => [];
 		thingHarness(self, SettingsKind, (things) => {
@@ -33,7 +34,13 @@ export default defineFacet((host) => {
 				"pi__things__workspace__open({ thing: swarm }) and, unless the answer says approved, end your turn: a person approves it " +
 				"there or on the card the plan puts in the conversation. Then start " +
 				"gives the arguments to spawn its members with.",
-			tools: ({ here }) => swarmTools(here, settings, { auto: () => auto(), waiting: () => waiting(), cards }),
+			tools: ({ here }) =>
+				swarmTools(
+					here,
+					settings,
+					{ auto: () => auto(), waiting: () => waiting(), cards },
+					() => runtime.value.session,
+				),
 		});
 		thingHarness(self, SwarmKind, (things) => {
 			const readable = things.flatMap(({ thing, ref }) => {

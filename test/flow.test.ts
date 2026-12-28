@@ -1,0 +1,398 @@
+// What the server decides on changes and workflows, whoever calls, with a stand-in for the session.
+import assert from "node:assert/strict";
+import { after, before, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	invalid,
+	type PiRoamPrincipal,
+	until,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { callerKey } from "@earendil-works/pi-roam/v1/server";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { ids, type KindServer, kindServer, refused } from "@earendil-works/pi-roam/v1/testing";
+import { type Plan, Run, type Stage, type SwarmId, SwarmKind } from "../contract.ts";
+import { swarmPlugin } from "../plugin.ts";
+import server from "../server.ts";
+import { lineOf } from "../src/runs.ts";
+import { Workflows } from "../src/workflows.ts";
+import { readers, SESSIONS } from "./session-access.ts";
+
+type Call = Ctx<PiRoamPrincipal>;
+type Ref = Awaited<ReturnType<typeof refOf>>;
+const refOf = (ctx: Call, workspace: WorkspaceId, thing: SwarmId) => ctx.get(SwarmKind.contract, { workspace, thing });
+const decideOf = (ref: Ref) => withTicks(ref, "decide")!;
+
+const PLAN: Plan = { goal: "Ship", members: [{ name: "vera", brief: "Check it", verifier: true }] };
+const session = ids.session("s1");
+let k: KindServer<typeof SwarmKind>;
+let place: WorkspaceId;
+/** May edit Swarm's settings for the whole Pi. */
+let boss: Awaited<ReturnType<typeof k.person>>;
+
+/** What the coordinator heard, by request id: a session drops a repeat. */
+let heard = new Map<string, string>();
+/** What happens to a send before it is heard, and before it is answered. */
+let sent = async () => {};
+let answered = async () => {};
+beforeEach(() => {
+	heard = new Map();
+	sent = answered = async () => {};
+});
+
+before(async () => {
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	k = await kindServer({ name: swarmPlugin.name, root, server }, SwarmKind, context, [SESSIONS]);
+	place = await k.workspace(session);
+	boss = await k.person("Beowulf");
+	await k.role(k.pi, k.pi, { kind: "person", person: boss.person }, "admin");
+	const send = async ({ requestId, text }: { requestId: string; text: string }) => {
+		await sent();
+		heard.set(requestId, text);
+		await answered();
+	};
+	// No session's worker runs here: the server's own calls to one get this.
+	const host = k.host as { root: (act: (ctx: Call) => unknown, ...rest: unknown[]) => unknown };
+	const run = host.root.bind(host);
+	host.root = (act, ...rest) =>
+		run(
+			(ctx) => {
+				const get = ctx.get.bind(ctx) as (...args: unknown[]) => unknown;
+				const instead = (contract: unknown, ...args: unknown[]) =>
+					contract === SessionControl ? { send } : get(contract, ...args);
+				return act(Object.assign(ctx, { get: instead }));
+			},
+			...rest,
+		);
+});
+after(() => k?.close());
+
+const STAGES: Stage[] = [
+	{ name: "Self-check", by: "maker", items: ["narrow"], onFail: "fix" },
+	{ name: "Judge", by: "judge", items: ["one change"], onFail: "fix" },
+	{ name: "Push", by: "anyone", commands: ["git push"], waits: true, approval: true, onFail: "retry" },
+];
+type Decide = ReturnType<typeof decideOf>;
+type Work = NonNullable<ReturnType<typeof workOf>>;
+const workOf = (ref: Ref) => withTicks(ref, "work");
+const as = <T>(who: typeof boss, swarm: SwarmId, act: (decide: Decide, ctx: Call) => Promise<T>) =>
+	k.holding(who, place, swarm, async (ref, ctx) => act(decideOf(ref as Ref), ctx));
+const agents = <T>(swarm: SwarmId, act: (work: Work, ctx: Call) => Promise<T>) =>
+	k.holding({ kind: "worker", session }, place, swarm, async (ref, ctx) => act(workOf(ref as Ref)!, ctx));
+const settled = () => new Promise((done) => setTimeout(done, 100));
+const CONVERSATIONS = ["", "coordinator", "ann", "vera"];
+const caller = (name: string) => ({ name, conversation: String(CONVERSATIONS.indexOf(name)) as never });
+const said = () => [...heard.values()].filter((text) => !text.startsWith("Approved:"));
+
+const flowOf = (swarm: SwarmId) => agents(swarm, async (work) => work.flow.value);
+const propose = (swarm: SwarmId, name = "Release", stages = STAGES) =>
+	agents(swarm, (work, ctx) => work.propose({ name, stages, why: "So", by: "coordinator" }, ctx));
+const submit = (swarm: SwarmId, sha: string, change = 1) =>
+	agents(swarm, (work, ctx) =>
+		work.submit({ change, sha, lines: 3, by: "ann", conversation: caller("ann").conversation }, ctx),
+	);
+const answers = (swarm: SwarmId, stage: string, by: string, item: string, commit: string) =>
+	agents(swarm, (work, ctx) =>
+		work.answer(
+			{ doing: { change: 1, stage, commit, caller: caller(by) }, answers: [{ item, answer: "pass" }] },
+			ctx,
+		),
+	);
+
+/** An approved swarm with an accepted workflow and one change. */
+async function working(name: string): Promise<SwarmId> {
+	const swarm = await k.thingIn(place, name, PLAN);
+	await as(boss, swarm, (decide, ctx) => decide.approve({ revision: 1 }, ctx));
+	const version = await propose(swarm);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name: "Release", version, accept: true }, ctx));
+	await agents(swarm, (work, ctx) =>
+		work.openChange({ title: "Stop button", folder: "/repo", workflow: "Release", after: [] }, ctx),
+	);
+	return swarm;
+}
+/** The same with commit `sha` waiting for approval of its push. */
+async function pushing(name: string, sha = "a1a1a1a"): Promise<SwarmId> {
+	const swarm = await working(name);
+	await submit(swarm, sha);
+	await answers(swarm, "Self-check", "ann", "narrow", sha);
+	await answers(swarm, "Judge", "vera", "one change", sha);
+	return swarm;
+}
+const PUSH = (commit = "a1a1a1a") => ({ change: 1, stage: "Push", commit });
+
+it("lets only who may edit Swarm's settings accept a workflow, and tells the coordinator", async () => {
+	const swarm = await k.thingIn(place, "Accept", PLAN);
+	const version = await propose(swarm, "Docs");
+	const asked = { name: "Docs", version, accept: true };
+	const ann = await k.person("Ann");
+	await as(ann, swarm, (decide, ctx) => refused(decide.decideWorkflow(asked, ctx), "forbidden", "mayNotAccept"));
+	const open = () =>
+		agents(swarm, (work, ctx) => work.openChange({ title: "T", folder: "/r", after: [], workflow: "Docs" }, ctx));
+	await assert.rejects(open(), /No workflow is accepted|Name one of/);
+	assert.deepEqual(said(), []);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow(asked, ctx));
+	assert.match(said().join(), /accepted workflow Docs, version 1/);
+	assert.equal(await open(), 1);
+	await as(boss, swarm, (decide, ctx) => assert.rejects(decide.decideWorkflow(asked, ctx), /replaced or decided/));
+	const [one] = (await flowOf(swarm)).workflows.filter(({ name }) => name === "Docs");
+	assert.deepEqual([one!.status, one!.decidedBy], ["accepted", "Beowulf"]);
+});
+
+it("gives agents no way to approve a stage, drop as a person or accept a workflow", async () => {
+	const swarm = await pushing("Agents");
+	const granted = await k.granted({ kind: "worker", session }, place, swarm);
+	for (const member of ["approve", "decideStage", "dropChange", "decideWorkflow"])
+		assert.equal(granted.includes(member), false, member);
+	assert.ok(granted.includes("submit"));
+});
+
+it("keeps the version a change began with when a newer one is accepted", async () => {
+	const swarm = await working("Versions");
+	const { version } = (await flowOf(swarm)).changes[0]!;
+	const next = await propose(swarm, "Release", [
+		...STAGES,
+		{ name: "Load", by: "coordinator", items: ["x"], onFail: "retry" },
+	]);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name: "Release", version: next, accept: true }, ctx));
+	await agents(swarm, (work, ctx) =>
+		work.openChange({ title: "Later", folder: "/repo", workflow: "Release", after: [] }, ctx),
+	);
+	const { changes } = await flowOf(swarm);
+	assert.deepEqual(
+		changes.map((one) => [one.n, one.version, one.stages.length]),
+		[
+			[1, version, 3],
+			[2, next, 4],
+		],
+	);
+});
+
+it("approves the commit a person saw and no other, and tells the coordinator once", async () => {
+	const swarm = await pushing("Approve");
+	const [bob, old] = [await k.person("Bob"), PUSH()];
+	readers.add(callerKey(bob));
+	await as(bob, swarm, (decide, ctx) =>
+		refused(decide.decideStage({ ...old, decision: "approved" }, ctx), "forbidden", "mayNotSend"),
+	);
+	const doing = { ...old, caller: caller("coordinator") };
+	await agents(swarm, (work, ctx) => assert.rejects(work.ready(doing, ctx), /waits for a person's approval/));
+	await agents(swarm, (work, ctx) => assert.rejects(work.begin({ run: "r0", doing }, ctx), /waits for a person/));
+	await submit(swarm, "b2b2b2b");
+	await as(boss, swarm, (decide, ctx) =>
+		assert.rejects(decide.decideStage({ ...old, decision: "approved" }, ctx), /is at b2b2b2b now/),
+	);
+	await answers(swarm, "Self-check", "ann", "narrow", "b2b2b2b");
+	await answers(swarm, "Judge", "vera", "one change", "b2b2b2b");
+	const now = { ...PUSH("b2b2b2b"), decision: "approved" as const };
+	const before = said().length;
+	const both = await as(boss, swarm, (decide, ctx) =>
+		Promise.allSettled([decide.decideStage(now, ctx), decide.decideStage(now, ctx)]),
+	);
+	assert.deepEqual(both.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+	assert.equal(said().length, before + 1);
+	assert.match(said().at(-1)!, /commit b2b2b2b: a person approved stage Push/);
+});
+
+it("records only commands that were allowed to begin, and their result once", async () => {
+	const swarm = await pushing("Ran");
+	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), decision: "approved" }, ctx));
+	const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+	const doing = { ...PUSH(), caller: caller("ann") };
+	await agents(swarm, async (work, ctx) => {
+		await assert.rejects(work.ran({ run: "never", result }, ctx), /began under no stage/);
+		await work.begin({ run: "r1", doing }, ctx);
+		await work.begin({ run: "r2", doing }, ctx);
+		await assert.rejects(work.ran({ run: "r1", result }, ctx), /began under no stage/);
+		await work.ran({ run: "r2", result: { ...result, pass: false, exitCode: 1 } }, ctx);
+		await assert.rejects(work.ran({ run: "r2", result }, ctx), /began under no stage/);
+		await work.begin({ run: "r3", doing }, ctx);
+		await work.ran({ run: "r3", result }, ctx);
+	});
+	const [one] = (await flowOf(swarm)).changes;
+	assert.deepEqual(
+		[one!.status, one!.evidence.filter(({ stage, kind }) => stage === "Push" && kind === "result").length],
+		["done", 2],
+	);
+});
+
+it("lets no stage go on while the swarm is stopped", async () => {
+	const swarm = await working("Stopped");
+	await submit(swarm, "a1a1a1a");
+	await as(boss, swarm, (decide, ctx) => decide.stop({ conversations: [] }, ctx).catch(() => {}));
+	await assert.rejects(answers(swarm, "Self-check", "ann", "narrow", "a1a1a1a"), /isn't approved/);
+	await as(boss, swarm, (decide, ctx) => decide.approve({ revision: 2 }, ctx));
+	assert.equal(await answers(swarm, "Self-check", "ann", "narrow", "a1a1a1a"), true);
+});
+
+it("takes no judge but a verifier of the plan", async () => {
+	const swarm = await working("Judges");
+	await submit(swarm, "a1a1a1a");
+	await answers(swarm, "Self-check", "ann", "narrow", "a1a1a1a");
+	await assert.rejects(answers(swarm, "Judge", "coordinator", "one change", "a1a1a1a"), /for a verifier/);
+	assert.equal(await answers(swarm, "Judge", "vera", "one change", "a1a1a1a"), true);
+});
+
+it("is not finished with open changes, and tells who waits for one that is dropped", async () => {
+	const swarm = await working("Dropped");
+	await agents(swarm, (work, ctx) =>
+		work.openChange({ title: "Second", folder: "/repo", workflow: "Release", after: [1] }, ctx),
+	);
+	await assert.rejects(
+		agents(swarm, (work, ctx) => work.finish({ summary: "x" }, ctx)),
+		/still open: 1, 2/,
+	);
+	await as(boss, swarm, (decide, ctx) => decide.dropChange({ change: 1 }, ctx));
+	assert.match(said().at(-1)!, /Change 1 was dropped, and 2 still waits for it/);
+	await agents(swarm, async (work, ctx) => {
+		await work.updateChange({ change: 2, after: [] }, ctx);
+		await work.giveUp({ change: 2 }, ctx);
+		await work.finish({ summary: "x" }, ctx);
+		await assert.rejects(work.openChange({ title: "T", folder: "/r", after: [] }, ctx), /finished/);
+	});
+});
+
+it("tells a decision that was saved and then cut off once the server is back, once", async () => {
+	const swarm = await pushing("Cut");
+	const before = said().length;
+	const host = k.host as { root: unknown };
+	const run = host.root;
+	await as(boss, swarm, async (decide, ctx) => {
+		const reached = Promise.withResolvers<void>();
+		host.root = () => {
+			reached.resolve();
+			return new Promise(() => {});
+		};
+		void decide.decideStage({ ...PUSH(), decision: "approved" }, ctx).catch(() => {});
+		await reached.promise;
+		host.root = run;
+	});
+	assert.equal(said().length, before);
+	for (let i = 0; i < 2; i++) {
+		await k.reload();
+		await settled();
+		assert.equal(said().length, before + 1);
+	}
+	const left = await k.host.root(async (ctx) => Object.keys((await ctx.get(Workflows, {})).telling.value), context);
+	assert.deepEqual(left, []);
+	const [one] = (await flowOf(swarm)).changes;
+	assert.equal(one!.needs, "stage");
+});
+
+it("tells an accepted workflow whose server stopped right after it was saved, once", async () => {
+	const swarm = await k.thingIn(place, "Cut accept", PLAN);
+	const version = await propose(swarm, "Cut");
+	const before = said().length;
+	const host = k.host as { root: unknown };
+	const run = host.root;
+	await as(boss, swarm, async (decide, ctx) => {
+		const { workflows } = await ctx.get(Workflows, {});
+		host.root = () => new Promise(() => {});
+		void decide.decideWorkflow({ name: "Cut", version, accept: true }, ctx).catch(() => {});
+		const accepted = (now: typeof workflows.value) =>
+			now.some(({ name, status }) => name === "Cut" && status === "accepted");
+		// The entry has to be there in the moment the decision is.
+		const { telling } = await ctx.get(Workflows, {});
+		await until(workflows, accepted, ctx);
+		assert.equal(Object.values(telling.value).filter((one) => one.swarm === swarm).length, 1);
+		host.root = run;
+	}).catch((error) => {
+		host.root = run;
+		throw error;
+	});
+	for (let i = 0; i < 2; i++) {
+		await k.reload();
+		await settled();
+		assert.equal(said().length, before + 1);
+	}
+	assert.match(said().at(-1)!, /accepted workflow Cut, version 1/);
+});
+
+it("tells nothing of a decision that was never saved", async () => {
+	const swarm = await pushing("Unsaved");
+	const before = said().length;
+	await k.host.root(
+		async (ctx) => (await ctx.get(Workflows, {})).tell({ id: "flow:x", swarm, workspace: place }, ctx),
+		context,
+	);
+	await k.reload();
+	await settled();
+	assert.equal(said().length, before);
+});
+
+it("keeps a decision when the coordinator can't be told, says so, and tells it later", async () => {
+	const swarm = await pushing("Unheard");
+	const before = said().length;
+	sent = async () => {
+		throw invalid("args", "The session's work ended");
+	};
+	await as(boss, swarm, (decide, ctx) =>
+		refused(decide.decideStage({ ...PUSH(), decision: "approved" }, ctx), "forbidden", "savedNotTold"),
+	);
+	sent = async () => {};
+	assert.equal((await flowOf(swarm)).changes[0]!.needs, "stage");
+	await k.reload();
+	await settled();
+	assert.equal(said().length, before + 1);
+});
+
+const seatOf = (run: string, more = {}) => ({
+	...{ run, session, swarm: "s", change: 1, stage: "Suite", commit: "a", heavy: true, lane: false },
+	...more,
+});
+
+it("counts who goes first: heavy ones on the whole Pi, and any of the same change", () => {
+	const line = lineOf(
+		[
+			seatOf("a"),
+			seatOf("b", { change: 2 }),
+			seatOf("c", { change: 3, heavy: false }),
+			seatOf("d", { change: 2, heavy: false }),
+			seatOf("e", { swarm: "t" }),
+		],
+		{ [`${session}/b`]: true },
+	);
+	assert.deepEqual(
+		line.map(({ run, ahead }) => [run, ahead]),
+		[
+			["b", 0],
+			["a", 1],
+			["c", 0],
+			["d", 1],
+			["e", 2],
+		],
+	);
+});
+
+it("starts one heavy run at a time, the next once it is gone, and only a session's own", async () => {
+	const other = ids.session("s2");
+	const hold = async (who: typeof session, run: string) => {
+		const leave = Promise.withResolvers<void>();
+		const got = Promise.withResolvers<{ start: () => Promise<boolean> }>();
+		const swarm = await k.thingIn(place, `Hold ${run}`, PLAN);
+		const held = k.holding({ kind: "worker", session }, place, swarm, async (_ref, ctx) => {
+			const seat = await ctx.get(Run, seatOf(run, { session: who }));
+			got.resolve({ start: () => seat.start({}, ctx) });
+			await leave.promise;
+		});
+		held.catch(got.reject);
+		return {
+			...(await got.promise),
+			leave: () => {
+				leave.resolve();
+				return held;
+			},
+		};
+	};
+	const a = await hold(session, "a");
+	const b = await hold(session, "b");
+	assert.equal(await b.start(), false);
+	assert.deepEqual([await a.start(), await b.start(), await a.start()], [true, false, true]);
+	await a.leave();
+	for (let i = 0; i < 50 && !(await b.start()); i++) await settled();
+	assert.equal(await b.start(), true);
+	await b.leave();
+	await assert.rejects(hold(other, "c"));
+});

@@ -1,0 +1,346 @@
+// A swarm's changes on the server: what its agents and people do to them, by the rules of `changes.ts`. Kept beside the
+// swarm's state, not in it, so that a version without changes still reads that.
+import {
+	BACKGROUND_CONTEXT,
+	type Ctx,
+	forbidden,
+	isChordError,
+	type PiRoamPrincipal,
+	reportError,
+	type Self,
+	until,
+	uuidv7,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { callerKey, Gives, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	type Change,
+	type ChangeView,
+	type Doing,
+	type Evidence,
+	Flow,
+	type FlowView,
+	type RunRow,
+	SettingsKind,
+	type SwarmId,
+	SwarmKind,
+	type SwarmState,
+	type Workflow,
+} from "../contract.ts";
+import { messages } from "../messages.ts";
+import { swarmPlugin } from "../plugin.ts";
+import {
+	accepted,
+	blockers,
+	changeOf,
+	checkStages,
+	mayDecide,
+	mayDo,
+	opened,
+	ordered,
+	passes,
+	standing,
+	submitted,
+	waiting,
+} from "./changes.ts";
+import { decidedText, droppedText, workflowText } from "./prompts.ts";
+import { ruled } from "./ruled.ts";
+import { Runs } from "./runs.ts";
+import { type Told, Workflows } from "./workflows.ts";
+
+type Call = Ctx<PiRoamPrincipal>;
+
+export const FlowValue = swarmPlugin.thingValue(SwarmKind, "flow", {
+	version: 1,
+	schema: Flow,
+	empty: { changes: [], evidence: [], begun: [], notices: [] },
+});
+
+/** Closed changes the page and agents still see, the newest. */
+const CLOSED_SHOWN = 20;
+const NOTICES_KEPT = 20;
+
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const evidenceOf = ({ evidence }: Flow, n: number) => evidence.filter(({ change }) => change === n);
+
+function stagesOf(workflows: readonly Workflow[], { n, workflow, version }: Change) {
+	const found = workflows.find((one) => one.name === workflow && one.version === version);
+	if (found === undefined) throw new Error(`The workflow of change ${n} is gone`);
+	return found.stages;
+}
+
+function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs: readonly RunRow[]): FlowView {
+	const { changes } = flow;
+	const view = (change: Change): ChangeView => {
+		const stages = stagesOf(workflows, change);
+		const evidence = evidenceOf(flow, change.n);
+		const now = change.status === "open" ? standing(changes, change, stages, evidence) : undefined;
+		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
+		return {
+			...change,
+			stages,
+			evidence,
+			blockers: change.status === "open" ? blockers(changes, change) : [],
+			...(now === undefined ? {} : { at: now.at, needs: now.needs }),
+			...(run === undefined ? {} : { run }),
+		};
+	};
+	const closed = changes.filter(({ status }) => status !== "open").toReversed();
+	return {
+		workflows: workflows.filter(
+			(one) => one.status === "accepted" || (one.status === "proposed" && one.swarm === swarm),
+		),
+		changes: [...ordered(changes), ...closed.slice(0, CLOSED_SHOWN)].map(view),
+		notices: flow.notices,
+	};
+}
+
+/** Refuses who may not edit Swarm's settings for the whole Pi, which a workflow is one of. */
+async function mayAccept(ctx: Call): Promise<string> {
+	const { principal } = ctx;
+	if (principal?.kind !== "person") throw forbidden("Only a person accepts a workflow");
+	const { thing } = await ctx.get(OneThing, { kind: SettingsKind.name });
+	const workspace = await (await ctx.get(Things, {})).pi({}, ctx);
+	const { answers } = await ctx.get(Gives, { workspace, callerKey: callerKey(principal) });
+	const settings = await until(thing, (id) => id !== "", ctx);
+	if (!(await until(answers, () => true, ctx))[settings]?.ticks.includes("edit"))
+		throw forbidden("You may not edit Swarm's settings", { message: messages.message("mayNotAccept") });
+	return principal.name;
+}
+
+type Around = {
+	readonly self: Self<PiRoamPrincipal>;
+	readonly thing: SwarmId;
+	readonly workspace: WorkspaceId;
+	readonly swarm: () => SwarmState;
+	/** Refuses a person who may not decide on this swarm's work, and answers their name. */
+	readonly mayDecideHere: (ctx: Call) => Promise<string>;
+	/** Tells the coordinator; a repeat of the id is dropped. */
+	readonly tell: (id: string, text: string) => Promise<unknown>;
+};
+
+export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: Around) {
+	const stored = FlowValue.at(self, thing);
+	const store = self.get(Workflows, {});
+	const { rows } = self.get(Runs, {});
+
+	const unfinished = () => {
+		if (swarm().finished !== undefined) throw new Error("This swarm is finished");
+	};
+	const running = () => {
+		unfinished();
+		if (!swarm().approved)
+			throw new Error("The swarm isn't approved: no stage goes on until a person approves the plan");
+	};
+	const change = async <T>(rule: (next: Flow) => T, ctx: Call): Promise<T> => {
+		let answer: { value: T } | undefined;
+		await stored.update((current) => {
+			const next = copy(current);
+			answer = { value: ruled(() => rule(next)) };
+			return copy(next);
+		}, ctx);
+		return answer!.value;
+	};
+	/** Saves a decision and tells the coordinator what `save` answers, also when the server stops in between. */
+	const announced = async (
+		save: (id: string) => Promise<string | undefined>,
+		ctx: Call,
+		of: Pick<Told, "workflow"> = {},
+	): Promise<void> => {
+		const id = `flow:${uuidv7()}`;
+		await store.tell({ id, swarm: thing, workspace, ...of }, ctx);
+		let text: string | undefined;
+		try {
+			text = await save(id);
+		} catch (error) {
+			await store.told({ id }, ctx);
+			throw error;
+		}
+		if (text !== undefined) {
+			const said = text;
+			try {
+				// A link that dropped doesn't tell whether it was heard: sent again, a repeat is dropped.
+				await tell(id, said).catch((error) => {
+					if (isChordError(error) && error.code === "unavailable") return tell(id, said);
+					throw error;
+				});
+			} catch (error) {
+				reportError("swarm: telling the coordinator of a decision", error, BACKGROUND_CONTEXT);
+				throw forbidden("The coordinator could not be told", { message: messages.message("savedNotTold") });
+			}
+		}
+		await store.told({ id }, ctx);
+	};
+	const telling = (rule: (next: Flow) => string | undefined, ctx: Call) =>
+		announced(
+			(id) =>
+				change((next) => {
+					const said = rule(next);
+					if (said !== undefined) next.notices = [...next.notices, { id, text: said }].slice(-NOTICES_KEPT);
+					return said;
+				}, ctx),
+			ctx,
+		);
+	const put = (next: Flow, one: Change) => {
+		next.changes = next.changes.map((other) => (other.n === one.n ? one : other));
+	};
+	const standingOf = (next: Flow, one: Change) =>
+		standing(next.changes, one, stagesOf(store.workflows.value, one), evidenceOf(next, one.n));
+	const add = (next: Flow, one: Omit<Evidence, "n" | "at">) => {
+		next.evidence.push({ ...one, n: (next.evidence.at(-1)?.n ?? 0) + 1, at: Date.now() });
+		const now = changeOf(next.changes, one.change);
+		if (standingOf(next, now) === undefined) put(next, { ...now, status: "done" });
+	};
+	/** The stage, once it is its turn and the caller's. */
+	const allowed = (next: Flow, { change: n, stage, commit, caller }: Doing) => {
+		running();
+		const one = changeOf(next.changes, n);
+		const verifier = swarm().members.some(({ name, verifier }) => name === caller.name && verifier);
+		return mayDo(one, standingOf(next, one), stage, commit, { ...caller, verifier });
+	};
+	const drop = (next: Flow, n: number) => {
+		unfinished();
+		put(next, { ...changeOf(next.changes, n), status: "dropped" });
+		const waits = next.changes.filter(({ status, after }) => status === "open" && after.includes(n));
+		return waits.length === 0
+			? undefined
+			: droppedText(
+					n,
+					waits.map((one) => one.n),
+				);
+	};
+	const commands = (next: Flow, doing: Doing) => {
+		const { commands, name } = allowed(next, doing);
+		if (commands === undefined) throw new Error(`Stage ${name} has no commands: answer its items`);
+	};
+
+	return {
+		openChanges: () => stored.value.value.changes.filter(({ status }) => status === "open").map(({ n }) => n),
+		members: {
+			flow: () =>
+				self.derive([stored.value, store.workflows, rows], ([flow, workflows, runs]) =>
+					viewOf(thing, flow, workflows, runs),
+				),
+			decideStage: async (
+				args: {
+					change: number;
+					stage: string;
+					commit: string;
+					decision: "approved" | "sentBack" | "goOn";
+					note?: string;
+				},
+				ctx: Call,
+			) => {
+				const by = await mayDecideHere(ctx);
+				const { change: n, stage, commit, decision: kind, note } = args;
+				await telling((next) => {
+					unfinished();
+					const one = changeOf(next.changes, n);
+					mayDecide(one, standingOf(next, one), stage, commit, kind);
+					const said = note === undefined || note.trim() === "" ? {} : { note };
+					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, ...said });
+					return decidedText(one, stage, commit, kind, said.note);
+				}, ctx);
+				return null;
+			},
+			dropChange: async ({ change: n }: { change: number }, ctx: Call) => {
+				await mayDecideHere(ctx);
+				await telling((next) => drop(next, n), ctx);
+				return null;
+			},
+			decideWorkflow: async (args: { name: string; version: number; accept: boolean }, ctx: Call) => {
+				await mayDecideHere(ctx);
+				const by = await mayAccept(ctx);
+				const save = async () => {
+					await store.decide({ ...args, swarm: thing, by }, ctx);
+					return workflowText(args);
+				};
+				await announced(save, ctx, { workflow: { name: args.name, version: args.version } });
+				return null;
+			},
+			propose: async (proposal: Pick<Workflow, "name" | "stages" | "why"> & { by: string }, ctx: Call) => {
+				ruled(() => {
+					unfinished();
+					checkStages(proposal.stages);
+				});
+				return store.propose({ ...proposal, swarm: thing }, ctx);
+			},
+			openChange: (
+				{ workflow, ...asked }: Pick<Change, "title" | "folder" | "after"> & { workflow?: string },
+				ctx: Call,
+			) =>
+				change((next) => {
+					unfinished();
+					const one = opened(next.changes, asked, accepted(store.workflows.value, workflow));
+					next.changes.push(one);
+					return one.n;
+				}, ctx),
+			updateChange: async (
+				{ change: n, after, folder }: { change: number; after?: number[]; folder?: string },
+				ctx: Call,
+			) => {
+				await change((next) => {
+					unfinished();
+					if (after !== undefined) put(next, waiting(next.changes, n, after));
+					if (folder !== undefined) put(next, { ...changeOf(next.changes, n), folder });
+				}, ctx);
+				return null;
+			},
+			submit: async (
+				{ change: n, ...commit }: { change: number } & Omit<Change["commits"][number], "at">,
+				ctx: Call,
+			) => {
+				await change((next) => {
+					unfinished();
+					const one = changeOf(next.changes, n);
+					put(next, submitted(one, { ...commit, at: Date.now() }, standingOf(next, one)));
+				}, ctx);
+				return null;
+			},
+			giveUp: async ({ change: n }: { change: number }, ctx: Call) => {
+				await telling((next) => drop(next, n), ctx);
+				return null;
+			},
+			answer: ({ doing, answers }: { doing: Doing; answers: NonNullable<Evidence["answers"]> }, ctx: Call) =>
+				change((next) => {
+					const pass = passes(allowed(next, doing), answers);
+					const { change: n, stage, commit, caller } = doing;
+					add(next, { change: n, commit, stage, kind: "result", pass, by: caller.name, answers });
+					return pass;
+				}, ctx),
+			ready: async (doing: Doing) => {
+				ruled(() => commands(stored.value.value, doing));
+				return null;
+			},
+			begin: async ({ run, doing }: { run: string; doing: Doing }, ctx: Call) => {
+				await change((next) => {
+					commands(next, doing);
+					const { caller, ...what } = doing;
+					// One left of a run that was cut off gives no result any more.
+					next.begun = [
+						...next.begun.filter((one) => one.change !== doing.change),
+						{ run, ...what, by: caller.name },
+					];
+				}, ctx);
+				return null;
+			},
+			ran: async (
+				{
+					run,
+					result,
+				}: { run: string; result: { pass: boolean; command: string; exitCode: number | null; output: string } },
+				ctx: Call,
+			) => {
+				await change((next) => {
+					const begun = next.begun.find((one) => one.run === run);
+					if (begun === undefined)
+						throw new Error("These commands began under no stage that still waits for them");
+					next.begun = next.begun.filter((one) => one !== begun);
+					const { run: _, ...what } = begun;
+					add(next, { ...what, kind: "result", ...result });
+				}, ctx);
+				return null;
+			},
+		},
+	};
+}

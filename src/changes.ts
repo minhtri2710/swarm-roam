@@ -143,7 +143,9 @@ export function standing(
 export function submitted(change: Change, commit: Commit, now: Standing | undefined): Change {
 	// One given before would bring its approval back.
 	if (change.commits.some(({ sha }) => sha === commit.sha))
-		throw new Error(`Commit ${short(commit.sha)} was submitted before: make a new one`);
+		throw new Error(
+			`Commit ${short(commit.sha)} was submitted before, and its old approvals would count again: make a new commit, an empty one will do`,
+		);
 	if (now?.needs === "decision")
 		throw new Error(`Two commits of change ${change.n} failed: a person decides on the board whether it goes on`);
 	return { ...change, commits: [...change.commits, commit] };

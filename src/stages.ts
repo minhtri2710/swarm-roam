@@ -1,0 +1,263 @@
+// The tools for changes and their workflow, and how a stage's commands wait for their turn.
+import {
+	arr,
+	bool,
+	type Context,
+	described,
+	int,
+	invalid,
+	obj,
+	opt,
+	type SessionId,
+	sleep,
+	str,
+	until,
+	uuidv7,
+	withCancel,
+} from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { chord, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
+import { answered, defineTool, getThingWith } from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	Answer,
+	ChangeView,
+	COORDINATOR,
+	Evidence,
+	type FlowView,
+	FOLDER,
+	PROPOSAL,
+	Run,
+	type RunRow,
+	type SwarmId,
+	SwarmKind,
+	TITLE,
+	Workflow,
+} from "../contract.ts";
+import { Repo, shortId } from "./git.ts";
+import { agentShell, LANE } from "./shell.ts";
+
+const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
+
+/** Longer than a watcher (`shell.ts`) takes to notice that the worker of the last heavy run was killed. */
+const SETTLE_MS = 2_000;
+
+type Calling = Parameters<typeof getThingWith>[3];
+const workOf = (swarm: SwarmId, ctx: Calling) => getThingWith(SwarmKind, swarm, "work", ctx);
+type Work = Awaited<ReturnType<typeof workOf>>;
+const work = <T>(swarm: SwarmId, context: Context, act: (work: Work, ctx: Calling) => Promise<T>) =>
+	chord(async (ctx) => act(await workOf(swarm, ctx), ctx), context);
+
+/** What agents read of a change: the evidence of its newest commit only. */
+const shown = (change: ChangeView): ChangeView => ({
+	...change,
+	evidence: change.evidence.filter(({ commit }) => commit === change.commits.at(-1)?.sha),
+});
+const changeIn = ({ changes }: FlowView, n: number) => {
+	const found = changes.find((change) => change.n === n);
+	if (found === undefined) throw invalid("args", `No change ${n}`);
+	return found;
+};
+const flowNow = (swarm: SwarmId, context: Context) =>
+	chord(async (ctx) => (await getThingWith(SwarmKind, swarm, "read", ctx)).flow.value, context);
+
+type Place = Omit<RunRow, "run" | "ahead" | "started" | "swarm"> & { readonly swarm: SwarmId };
+
+/**
+ * Runs `act` once it is this stage's turn, and holds the turn meanwhile. Its context ends when a person stops the swarm,
+ * or when the turn is lost: the link to the server was down, and another took it.
+ */
+const inLine = <T>(place: Place, act: (run: string, context: Context) => Promise<T>, context: Context): Promise<T> =>
+	chord(async (ctx) => {
+		const run = uuidv7();
+		const { swarm } = await getThingWith(SwarmKind, place.swarm, "read", ctx);
+		const seat = await ctx.get(Run, { ...place, run });
+		const held = withCancel(context);
+		const watch = withCancel(context);
+		let ended: string | undefined;
+		const end = (why: string) => {
+			ended ??= why;
+			held.cancel();
+		};
+		const stopped = async () => {
+			await until(swarm, ({ approved }) => !approved, watch.context);
+			end("A person stopped the swarm, or its plan changed: no stage goes on until they approve the plan.");
+		};
+		const lost = async () => {
+			for (let refused = false; ; ) {
+				await until(seat.turn, ({ started }) => !started, watch.context);
+				// While the link is down it can't be told. Refused once, it may not be listed yet.
+				const runs = await seat.start({}, ctx).catch(() => true);
+				if (!runs && refused) return end("Another run took this one's turn. Run the stage again.");
+				refused = !runs;
+				await sleep(SETTLE_MS, watch.context);
+			}
+		};
+		stopped().catch(() => {});
+		try {
+			do {
+				await until(seat.turn, ({ ahead }) => ahead === 0, held.context);
+				if (place.heavy) await sleep(SETTLE_MS, held.context);
+			} while (!(await seat.start({}, ctx)));
+			lost().catch(() => {});
+			return await act(run, held.context);
+		} catch (error) {
+			throw ended === undefined ? error : invalid("args", `Nothing was recorded. ${ended}`);
+		} finally {
+			watch.cancel();
+		}
+	}, context);
+
+export function stageTools(session: () => SessionId, callerOf: (api: ToolExecutionApi) => string) {
+	const envOf = ({ env }: ToolExecutionApi) => {
+		if (env === undefined) throw invalid("args", "You work in no folder, so you can't reach a git repository");
+		return env;
+	};
+	/** Where a change's repository stays when the worktree it was opened from goes. */
+	const lastingFolder = async (api: ToolExecutionApi, context: Context, folder?: string) => {
+		const { main, prefix } = await Repo.at(envOf(api), context, folder);
+		return `${main}/${prefix}`.replace(/\/$/, "");
+	};
+	/** `name` as the caller means it, whose own worktree may have another HEAD than the change's folder. */
+	const commitOf = async (api: ToolExecutionApi, context: Context, folder: string, name: string) => {
+		const repo = await Repo.at(envOf(api), context, folder);
+		const own = await Repo.at(envOf(api), context).catch(() => undefined);
+		const sha = await (own?.main === repo.main ? own : repo).commit(name);
+		return { sha, lines: await repo.lines(sha) };
+	};
+
+	return [
+		defineTool({
+			name: "workflow",
+			description:
+				"Reads the workflow changes go through and this swarm's changes, in the order to work on them. With `propose`, " +
+				"proposes a new version of a workflow, which a person accepts or declines on the board: end your turn then. A " +
+				"stage has a name; by: maker (who submitted the commit), judge (a verifier who submitted none of the change), " +
+				"coordinator or anyone; items to answer, or commands that must exit 0 in a clean checkout of the commit; heavy: " +
+				"true for commands that run alone; minutes for each command; approval: true when a person must approve the " +
+				"commit first; waits: true on the first stage that must not begin before the changes it comes after are done, " +
+				"such as the push; onFail: fix (needs a new commit) or retry (the same commit may try again).",
+			parameters: obj({
+				swarm: Swarm,
+				propose: opt(described(obj(PROPOSAL), "All stages, in order, and why the workflow should be so")),
+			}),
+			structuredOutputSchema: obj({ workflows: arr(Workflow), changes: arr(ChangeView) }),
+			execute: async ({ swarm, propose }, api, context) => {
+				if (propose !== undefined) {
+					const by = callerOf(api);
+					await work(swarm, context, (to, ctx) => to.propose({ ...propose, by }, ctx));
+				}
+				const { workflows, changes } = await flowNow(swarm, context);
+				return answered({ workflows, changes: changes.map(shown) });
+			},
+		}),
+		defineTool({
+			name: "change",
+			description:
+				"One change, which goes through the workflow by itself. Without `change` it opens one (title; folder of its git " +
+				"repository when that isn't yours; after: the changes that must be done first). With it, it submits a commit, sets " +
+				"folder or after ([]: none), or with drop: true gives it up (coordinator only). A new commit begins at the first " +
+				"stage again. Answers the change: at is its stage, needs what that waits for.",
+			parameters: obj({
+				swarm: Swarm,
+				change: opt(described(int(), "Its number")),
+				title: opt(TITLE),
+				folder: opt(FOLDER),
+				after: opt(arr(int(), { max: 50 })),
+				workflow: opt(described(str(), "For a new one, when several are accepted")),
+				commit: opt(described(str({ min: 1 }), "A commit or branch in its repository")),
+				drop: opt(bool()),
+			}),
+			structuredOutputSchema: ChangeView,
+			execute: async ({ swarm, change, title, folder, after, workflow, commit, drop }, api, context) => {
+				const by = callerOf(api);
+				const conversation = conversationKey(api.conversationId);
+				let n = change;
+				if (n === undefined) {
+					if (title === undefined || drop)
+						throw invalid("args", "A new change needs a title; name one to drop it");
+					const at = await lastingFolder(api, context, folder);
+					n = await work(swarm, context, (to, ctx) =>
+						to.openChange(
+							{ title, folder: at, after: after ?? [], ...(workflow === undefined ? {} : { workflow }) },
+							ctx,
+						),
+					);
+				} else {
+					if (title !== undefined || workflow !== undefined)
+						throw invalid("args", "The title and the workflow of a change stay as they were when it was opened");
+					if (drop && by !== COORDINATOR) throw invalid("args", "Only the coordinator drops a change");
+				}
+				const number = n;
+				if (drop) await work(swarm, context, (to, ctx) => to.giveUp({ change: number }, ctx));
+				else {
+					if (change !== undefined && (folder !== undefined || after !== undefined)) {
+						const at = folder === undefined ? {} : { folder: await lastingFolder(api, context, folder) };
+						const waits = after === undefined ? {} : { after };
+						await work(swarm, context, (to, ctx) => to.updateChange({ change: number, ...at, ...waits }, ctx));
+					}
+					if (commit !== undefined) {
+						const { folder: where } = changeIn(await flowNow(swarm, context), number);
+						const found = await commitOf(api, context, where, commit);
+						await work(swarm, context, (to, ctx) =>
+							to.submit({ change: number, ...found, by, conversation }, ctx),
+						);
+					}
+				}
+				return answered(shown(changeIn(await flowNow(swarm, context), number)));
+			},
+		}),
+		defineTool({
+			name: "stage",
+			description:
+				"Does the stage a change is at, for the commit you name. A checklist: answers has each item once, in its own " +
+				"words, with pass, fail or n/a, and a note why for the last two. Commands: leave answers out, and they run with " +
+				"your bash tool in a clean checkout of the commit, heavy ones once no other heavy one runs, however long that " +
+				"takes: give a script that calls it no timeout. Answers the result and the change as it is then.",
+			parameters: obj({
+				swarm: Swarm,
+				change: int(),
+				stage: str(),
+				commit: described(str({ min: 7 }), "The change's newest commit, which you looked at"),
+				answers: opt(arr(Answer, { min: 1, max: 20 })),
+			}),
+			structuredOutputSchema: obj({ result: Evidence, change: ChangeView }),
+			execute: async ({ swarm, change, stage: name, commit: given, answers }, api, context) => {
+				const { stages, commits, folder } = changeIn(await flowNow(swarm, context), change);
+				const newest = commits.at(-1)?.sha;
+				const commit = newest?.startsWith(given) ? newest : given;
+				const caller = { name: callerOf(api), conversation: conversationKey(api.conversationId) };
+				const doing = { change, stage: name, commit, caller };
+				const stage = stages.find((one) => one.name === name);
+				if (answers !== undefined || stage?.commands === undefined)
+					await work(swarm, context, (to, ctx) => to.answer({ doing, answers: answers ?? [] }, ctx));
+				else {
+					const { commands, heavy = false, minutes } = stage;
+					await work(swarm, context, (to, ctx) => to.ready(doing, ctx));
+					const lane = heavy && (await api.agent(context)).callable.some((tool) => tool.name === LANE);
+					const place = { session: session(), swarm, change, stage: name, commit, heavy, lane };
+					await inLine(
+						place,
+						async (run, held) => {
+							await work(swarm, held, (to, ctx) => to.begin({ run, doing }, ctx));
+							const repo = await Repo.at(envOf(api), held, folder);
+							const shell = agentShell(api, held, {
+								...(minutes === undefined ? {} : { timeout: minutes * 60 }),
+								...(heavy ? { heavy: lane ? "lane" : "own" } : {}),
+							});
+							const failed = await repo.check(shortId(swarm), commit, commands, shell);
+							const passed = { command: commands.join("\n"), exitCode: 0, output: "" };
+							const result = { pass: failed === undefined, ...(failed ?? passed) };
+							// They ran, so it is recorded, also when the swarm was stopped at that moment.
+							await work(swarm, context, (to, ctx) => to.ran({ run, result }, ctx));
+						},
+						context,
+					);
+				}
+				const now = changeIn(await flowNow(swarm, context), change);
+				const result = now.evidence.findLast((one) => one.commit === commit && one.stage === name);
+				if (result === undefined) throw new Error("The result is not there");
+				return answered({ result, change: shown(now) });
+			},
+		}),
+	];
+}

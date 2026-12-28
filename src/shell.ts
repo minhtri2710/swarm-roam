@@ -5,17 +5,35 @@ import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 
 export const CHECK_TIMEOUT_S = 600;
 
+/** The Lane plugin's tool, which runs a command with bash once no other heavy one runs on the machine. */
+export const LANE = "beowulf__lane__tools__run";
+
 /** Runs a command in a folder. `code` is null when it ran out of time. */
 export type Shell = (command: string, folder: string) => Promise<{ code: number | null; output: string }>;
 
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
+/**
+ * Before a command that holds the heavy line: bash leads a process group of its own, so a worker killed outright leaves
+ * it running, and its place in the line is free. This kills the group then. As the Lane plugin does it.
+ */
+const WATCHER =
+	'(kill -0 "$PPID" && (while kill -0 "$PPID" && kill -0 "$$"; do sleep 1; done; kill -0 "$PPID" || ' +
+	'kill -9 -- "-$$") &) </dev/null >/dev/null 2>&1\n';
+
+type How = { readonly timeout?: number; readonly heavy?: "own" | "lane" | undefined };
+
 /** The agent's bash as a `Shell`; it throws where bash did not run the command, which says nothing about the commit. */
 export const agentShell =
-	(api: Pick<ToolExecutionApi, "executeTool">, context: Context): Shell =>
+	(
+		api: Pick<ToolExecutionApi, "executeTool">,
+		context: Context,
+		{ timeout = CHECK_TIMEOUT_S, heavy }: How = {},
+	): Shell =>
 	async (command, folder) => {
-		const args = { command: `cd ${quoted(folder)} || exit\n${command}`, timeout: CHECK_TIMEOUT_S };
-		const { structuredOutput, diagnostics } = await api.executeTool("bash", args, context);
+		const watcher = heavy === "own" ? WATCHER : "";
+		const args = { command: `${watcher}cd ${quoted(folder)} || exit\n${command}`, timeout };
+		const { structuredOutput, diagnostics } = await api.executeTool(heavy === "lane" ? LANE : "bash", args, context);
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };
 		const why = diagnostics

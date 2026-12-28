@@ -1,6 +1,6 @@
 // What agents are told: the coordinator's prompt section, a member's first message, and the board's messages.
 import { agentTool, type ThingId } from "@earendil-works/pi-roam/v1";
-import { type Member, SwarmKind, type SwarmState } from "../contract.ts";
+import { type Change, type Member, SwarmKind, type SwarmState } from "../contract.ts";
 
 const tool = (verb: string) => `tools.${agentTool(SwarmKind.name, verb)}`;
 export const SPAWN = "pi__subagents__tools__spawn";
@@ -34,6 +34,30 @@ export const approvedText = ({ goal, members }: Pick<SwarmState, "goal" | "membe
 
 export const stoppedText = (swarm: ThingId) =>
 	`A person stopped the members of swarm ${swarm} and took the approval back. Start and message no member until they approve again or tell you to go on.`;
+
+const DECIDED = {
+	approved: "approved stage",
+	sentBack: "sent it back at stage",
+	goOn: "says to go on after two failed commits at stage",
+};
+export const decidedText = (
+	{ n, title }: Change,
+	stage: string,
+	commit: string,
+	decision: keyof typeof DECIDED,
+	note: string | undefined,
+) =>
+	`Change ${n} (${title}), commit ${commit.slice(0, 7)}: a person ${DECIDED[decision]} ${stage}. ${
+		decision === "approved" ? "It can run now." : "It needs a new commit."
+	}${note === undefined ? "" : `\nThey wrote: ${note}`}`;
+
+export const droppedText = (n: number, waits: readonly number[]) =>
+	`Change ${n} was dropped, and ${waits.join(", ")} still wait${waits.length === 1 ? "s" : ""} for it. Take that wait away or name another change, with after.`;
+
+export const workflowText = ({ name, version, accept }: { name: string; version: number; accept: boolean }) =>
+	accept
+		? `A person accepted workflow ${name}, version ${version}. Changes opened from now on go through it.`
+		: `A person declined workflow ${name}, version ${version}. Ask them why before you propose another.`;
 
 /** A member's first message. */
 export function memberTask(swarm: ThingId, goal: string, member: Member): string {
