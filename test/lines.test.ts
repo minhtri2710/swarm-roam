@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Stage } from "../contract.ts";
-import { compared, linesOf } from "../src/lines.ts";
+import { changedOnly, compared, linesOf } from "../src/lines.ts";
 
 it("shows every line a new version adds, takes away or changes, where it is", () => {
+	const of = (lines: string) => [...lines].map((text) => ({ stage: "S", text }));
 	const text = (before: string, next: string) =>
-		compared([...before], [...next])
+		compared(of(before), of(next))
 			.map(({ kind, text }) => ({ same: " ", added: "+", removed: "-" })[kind] + text)
 			.join("");
 	assert.equal(text("abc", "abc"), " a b c");
@@ -14,7 +15,23 @@ it("shows every line a new version adds, takes away or changes, where it is", ()
 	assert.equal(text("", "a"), "+a");
 	const stage: Stage = { name: "Push", by: "anyone", commands: ["npm test", "git push"], onFail: "retry" };
 	assert.deepEqual(
-		linesOf([stage], ({ by }) => [by]),
+		linesOf([stage], ({ by }) => [by]).map(({ text }) => text),
 		["Push", "   anyone", "   $ npm test", "   $ git push"],
 	);
+});
+
+it("puts each changed line below the stage it belongs to, and never matches two stages' lines", () => {
+	const stage = (name: string, ...items: string[]): Stage => ({ name, by: "anyone", items, onFail: "fix" });
+	const only = (before: Stage[], next: Stage[]) =>
+		changedOnly(
+			compared(
+				linesOf(before, () => []),
+				linesOf(next, () => []),
+			),
+		).map(({ kind, text }) => ({ same: " ", added: "+", removed: "-" })[kind] + text.trim());
+	const [a, b] = [stage("A", "x", "y"), stage("B", "x", "z")];
+	assert.deepEqual(only([a, b], [a, stage("B", "x", "w")]), [" B", "-• z", "+• w"]);
+	assert.deepEqual(only([a, b], [stage("A", "y"), stage("B", "z")]), [" A", "-• x", " B", "-• x"]);
+	assert.deepEqual(only([a], [stage("C", "x", "y")]), ["-A", "-• x", "-• y", "+C", "+• x", "+• y"]);
+	assert.deepEqual(only([a, b], [a, b]), []);
 });

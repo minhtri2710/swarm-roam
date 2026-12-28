@@ -107,7 +107,10 @@
 }
 
 .change {
-	padding-block: var(--semantic-dimension-space-padding-small);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-gap-medium);
 	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-primary);
 }
 
@@ -117,11 +120,36 @@
 	white-space: nowrap;
 }
 
+.change > :is(ul, pre, dl),
+.change li > pre {
+	margin-block: 0;
+}
+
+.change > .actions {
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}
+
+/* Without buttons it takes no room. */
+.change > .actions:empty {
+	display: none;
+}
+
+.asked {
+	display: block;
+}
+
+.small {
+	font-size: 0.75rem;
+}
+
+.apart {
+	margin-block-start: var(--semantic-dimension-space-gap-large);
+}
+
 .target {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	gap: 0 var(--semantic-dimension-space-gap-small);
-	margin-block: var(--semantic-dimension-space-gap-small);
 }
 
 .target dt {
@@ -141,6 +169,10 @@
 
 .lines {
 	white-space: pre-wrap;
+}
+
+.lines > * {
+	display: block;
 }
 
 .lines ins {

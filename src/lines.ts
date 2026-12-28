@@ -1,33 +1,49 @@
 // A workflow as lines a person reads, and what another version of it adds and takes away.
 import type { Stage } from "../contract.ts";
 
-export type Line = { readonly kind: "same" | "added" | "removed"; readonly text: string };
+/** `stage`: whose line it is. */
+type Words = { readonly stage: string; readonly text: string };
+export type Line = Words & { readonly kind: "same" | "added" | "removed" };
 
-/** The lines of `next`, with those only `before` has where they were: the longest common part stays. */
-export function compared(before: readonly string[], next: readonly string[]): Line[] {
+/** The lines of `next`, with those only `before` has where they were: the longest common part stays. Two stages share none. */
+export function compared(before: readonly Words[], next: readonly Words[]): Line[] {
+	const alike = (i: number, j: number) => before[i]!.stage === next[j]!.stage && before[i]!.text === next[j]!.text;
 	const common = Array.from({ length: before.length + 1 }, () => new Array<number>(next.length + 1).fill(0));
 	for (let i = before.length - 1; i >= 0; i--)
 		for (let j = next.length - 1; j >= 0; j--)
-			common[i]![j] =
-				before[i] === next[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+			common[i]![j] = alike(i, j) ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
 	const lines: Line[] = [];
 	let [i, j] = [0, 0];
 	while (i < before.length || j < next.length) {
-		if (i < before.length && j < next.length && before[i] === next[j]) {
-			lines.push({ kind: "same", text: next[j++]! });
+		if (i < before.length && j < next.length && alike(i, j)) {
+			lines.push({ kind: "same", ...next[j++]! });
 			i++;
 		} else if (i < before.length && (j === next.length || common[i + 1]![j]! >= common[i]![j + 1]!))
-			lines.push({ kind: "removed", text: before[i++]! });
-		else lines.push({ kind: "added", text: next[j++]! });
+			lines.push({ kind: "removed", ...before[i++]! });
+		else lines.push({ kind: "added", ...next[j++]! });
 	}
 	return lines;
 }
 
+/** Only those that differ, each below its stage's name. */
+export function changedOnly(lines: readonly Line[]): Line[] {
+	const changed: Line[] = [];
+	for (const line of lines) {
+		if (line.kind === "same") continue;
+		const { stage, text } = line;
+		if (text !== stage && changed.at(-1)?.stage !== stage) changed.push({ kind: "same", stage, text: stage });
+		changed.push(line);
+	}
+	return changed;
+}
+
 /** Each stage's name, then its rules in `words`, its items and its commands. */
-export const linesOf = (stages: readonly Stage[], words: (stage: Stage) => readonly string[]): string[] =>
-	stages.flatMap((stage) => [
-		stage.name,
-		...words(stage).map((line) => `   ${line}`),
-		...(stage.items ?? []).map((item) => `   • ${item}`),
-		...(stage.commands ?? []).map((command) => `   $ ${command}`),
-	]);
+export const linesOf = (stages: readonly Stage[], words: (stage: Stage) => readonly string[]): Words[] =>
+	stages.flatMap((stage) =>
+		[
+			stage.name,
+			...words(stage).map((line) => `   ${line}`),
+			...(stage.items ?? []).map((item) => `   • ${item}`),
+			...(stage.commands ?? []).map((command) => `   $ ${command}`),
+		].map((text) => ({ stage: stage.name, text })),
+	);

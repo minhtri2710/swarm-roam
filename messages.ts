@@ -3,6 +3,10 @@ import { swarmPlugin } from "./plugin.ts";
 
 const CLOCK: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
 const WHEN: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const BRIEF: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+/** Without the year when it is this one. */
+const brief = (at: number) =>
+	formatTime(at, new Date(at).getFullYear() === new Date().getFullYear() ? BRIEF : { ...BRIEF, year: "numeric" });
 
 export const messages = swarmPlugin.messages({
 	en: {
@@ -49,8 +53,9 @@ export const messages = swarmPlugin.messages({
 			"Programs come from your PATH, packages also from NODE_PATH, ~/.node_modules and the global ones, and ssh reads ~/.ssh/config. Who can write there can change what a stage runs or where a push goes.",
 		limitPlugins:
 			"Another plugin's code can report under a member's name, or change what Swarm noted about a stage's folder.",
-		keptFolder: (path: string, why: "unsure" | "failed" | "away") =>
-			`Left over from a stage that was cut off: ${path}\n${
+		keptTitle: "Left over from a stage that was cut off",
+		keptWhy: (why: "unsure" | "failed" | "away") =>
+			`${
 				{
 					unsure: "Swarm can't prove it is its own.",
 					failed: "Deleting it failed.",
@@ -80,18 +85,27 @@ export const messages = swarmPlugin.messages({
 		runWaits: "waits for its turn",
 		approveStage: (stage: string) => `Approve ${stage}`,
 		approveAgain: (stage: string) => `Run ${stage} again`,
+		askPush: (sha: string, branch: string) => `Push ${sha} to ${branch}?`,
+		askRun: (stage: string, sha: string) => `Run ${stage} for ${sha}?`,
+		askItems: (stage: string, sha: string) => `Approve ${stage} for ${sha}?`,
+		askAgain: "This may have been done already. Run it again?",
+		askAnyway: "This may have been done already. Run it anyway?",
+		askGoOn: "Two commits failed. Let it go on?",
+		askAccept: "Accept it for new changes?",
+		wholeWorkflow: "Show the whole workflow",
 		sendBack: "Send back",
 		sendBackWhy: (sha: string) => `What should change in ${sha}?`,
 		goOn: "Let it go on",
 		dropChange: "Drop",
 		mayBePushed: (sha: string) => `${sha} may be on the remote already. These runs began and gave no result:`,
 		mayHaveRun: (sha: string) => `This may have been done for ${sha} already. These runs began and gave no result:`,
-		lostRun: (change: string, stage: string, at: number) => `${change}, ${stage}, ${formatTime(at, WHEN)}`,
-		lostSettle: "Your approval lets it run anyway, and settles these runs for later plain pushes of this commit.",
+		lostSettle:
+			"Your approval lets it run anyway, and settles the runs named below for later plain pushes of this commit.",
 		letPass: "Let it pass",
 		letPassed: (by: string) => `${by} let it pass: every address has it`,
-		arrivedState: (state: "there" | "missing" | "unknown", sha: string, at: number) =>
-			`${{ there: `has ${sha}`, missing: `doesn't have ${sha}`, unknown: "couldn't be asked" }[state]} (${formatTime(at, WHEN)})`,
+		arrivedState: (state: "there" | "missing" | "unknown", sha: string) =>
+			({ there: `has ${sha}`, missing: `doesn't have ${sha}`, unknown: "couldn't be asked" })[state],
+		lookedAt: "Looked",
 		notChecked: "Swarm doesn't check that it arrived.",
 		settingsChanged: (keys: string) =>
 			keys === ""
@@ -164,6 +178,7 @@ export const messages = swarmPlugin.messages({
 		noPosts: "No posts yet.",
 		clock: (at: number) => formatTime(at, CLOCK),
 		when: (at: number) => formatTime(at, WHEN),
+		whenShort: brief,
 		more: "Show all",
 		less: "Show less",
 		posts: (from: string, to: string, count: number) =>
@@ -220,8 +235,9 @@ export const messages = swarmPlugin.messages({
 			"Chương trình được tìm qua PATH, gói còn được tìm qua NODE_PATH, ~/.node_modules và các gói toàn cục, còn ssh đọc ~/.ssh/config. Ai ghi được vào đó thì có thể đổi thứ mà một bước chạy hoặc nơi push tới.",
 		limitPlugins:
 			"Mã của plugin khác có thể báo cáo dưới tên một thành viên, hoặc sửa ghi chép của Swarm về thư mục của một bước.",
-		keptFolder: (path: string, why: "unsure" | "failed" | "away") =>
-			`Còn sót lại từ một bước bị ngắt: ${path}\n${
+		keptTitle: "Thư mục còn sót lại từ một bước bị ngắt",
+		keptWhy: (why: "unsure" | "failed" | "away") =>
+			`${
 				{
 					unsure: "Swarm không chứng minh được đó là thư mục của mình.",
 					failed: "Không xóa được.",
@@ -251,6 +267,14 @@ export const messages = swarmPlugin.messages({
 		runWaits: "đang chờ đến lượt",
 		approveStage: (stage: string) => `Duyệt ${stage}`,
 		approveAgain: (stage: string) => `Chạy lại ${stage}`,
+		askPush: (sha: string, branch: string) => `Push ${sha} vào ${branch}?`,
+		askRun: (stage: string, sha: string) => `Chạy ${stage} cho ${sha}?`,
+		askItems: (stage: string, sha: string) => `Duyệt ${stage} cho ${sha}?`,
+		askAgain: "Việc này có thể đã làm rồi. Chạy lại?",
+		askAnyway: "Việc này có thể đã làm rồi. Vẫn chạy?",
+		askGoOn: "Hai commit không đạt. Cho làm tiếp?",
+		askAccept: "Chấp nhận cho các thay đổi mới?",
+		wholeWorkflow: "Xem toàn bộ quy trình",
 		sendBack: "Trả lại",
 		sendBackWhy: (sha: string) => `Cần sửa gì ở ${sha}?`,
 		goOn: "Cho làm tiếp",
@@ -258,13 +282,13 @@ export const messages = swarmPlugin.messages({
 		mayBePushed: (sha: string) => `${sha} có thể đã ở trên remote. Các lượt chạy này đã bắt đầu mà không có kết quả:`,
 		mayHaveRun: (sha: string) =>
 			`Việc này có thể đã làm xong cho ${sha}. Các lượt chạy này đã bắt đầu mà không có kết quả:`,
-		lostRun: (change: string, stage: string, at: number) => `${change}, ${stage}, ${formatTime(at, WHEN)}`,
 		lostSettle:
-			"Nếu bạn duyệt, nó vẫn chạy, và các lần push thường sau này của commit này không hỏi lại về các lượt chạy đó.",
+			"Nếu bạn duyệt, nó vẫn chạy, và các lần push thường sau này của commit này không hỏi lại về các lượt chạy nêu dưới đây.",
 		letPass: "Cho qua",
 		letPassed: (by: string) => `${by} đã cho qua: mọi địa chỉ đều có commit`,
-		arrivedState: (state: "there" | "missing" | "unknown", sha: string, at: number) =>
-			`${{ there: `đã có ${sha}`, missing: `chưa có ${sha}`, unknown: "không hỏi được" }[state]} (${formatTime(at, WHEN)})`,
+		arrivedState: (state: "there" | "missing" | "unknown", sha: string) =>
+			({ there: `đã có ${sha}`, missing: `chưa có ${sha}`, unknown: "không hỏi được" })[state],
+		lookedAt: "Đã xem lúc",
 		notChecked: "Swarm không kiểm tra là nó đã tới nơi.",
 		settingsChanged: (keys: string) =>
 			keys === ""
@@ -337,6 +361,7 @@ export const messages = swarmPlugin.messages({
 		noPosts: "Chưa có tin nào.",
 		clock: (at: number) => formatTime(at, CLOCK),
 		when: (at: number) => formatTime(at, WHEN),
+		whenShort: brief,
 		more: "Xem hết",
 		less: "Thu gọn",
 		posts: (from: string, to: string, count: number) => `@${from} → @${to}: ${count} tin`,

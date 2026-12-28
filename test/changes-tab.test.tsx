@@ -154,7 +154,7 @@ it("shows what waits for a person first, and approves exactly what it shows", as
 	await now(["begin", { run: "r1", doing: { change: 2, stage: "Push", commit: sha("b"), caller }, target: TARGET }]);
 	await button(at, "Run Push again");
 	assert.ok(at.screen.getByText(/^bbbbbbb may be on the remote already/));
-	assert.ok(at.screen.getByText(/^Sign-ins kept, Push, /));
+	assert.ok(at.screen.getByText(/^Sign-ins kept, Push,/));
 	await settled();
 	await at.user.click(await button(at, "Run Push again"));
 	await waitFor(() => assert.deepEqual(calls(at, "decideStage").at(-1)!.lost, ["r1"]));
@@ -191,7 +191,7 @@ it("asks after two failed commits whether a change goes on, and drops it", async
 	const failing = (letter: string) => [submit(1, sha(letter)), check(1, sha(letter), "fail")];
 	const { page: at } = await opened([...ACCEPTED, open("Stop button"), ...failing("a"), ...failing("b")]);
 	await show(at);
-	assert.ok(at.screen.getByText(/two commits failed/));
+	assert.ok(at.screen.getByText("Two commits failed. Let it go on?"));
 	await twice(at, "Let it go on", 350);
 	await at.screen.findByText(/failed, needs a new commit/);
 	await settled();
@@ -203,8 +203,8 @@ it("shows every line a proposal changes, and lets only who may edit the settings
 	const { page: at } = await opened([...ACCEPTED, propose(changed)]);
 	await show(at);
 	const marked = (tag: string) =>
-		[...document.querySelectorAll(`[data-swarm-proposal] ${tag}`)].map((one) => one.textContent);
-	assert.deepEqual([marked("ins"), marked("del")], [["+    • Reload while a dialog is open\n"], []]);
+		[...document.querySelectorAll(`[data-swarm-proposal] > pre ${tag}`)].map((one) => one.textContent);
+	assert.deepEqual([marked("ins"), marked("del")], [["+    • Reload while a dialog is open"], []]);
 	await at.user.click(await button(at, "Accept"));
 	await at.screen.findByText(/needs the right to edit Swarm's settings/);
 });
@@ -296,7 +296,9 @@ it("speaks Vietnamese, and gives a finger 44 pixels at 380 without scrolling sid
 
 /** At 380 pixels, a press held `ms` on the first button `name`, as a finger's is: a pressed button changes its size. */
 async function hold(at: ComponentPage, name: string, ms: number) {
-	await at.user.mouse.move((await at.screen.findAllByRole("button", { name }))[0]!);
+	const [one] = await at.screen.findAllByRole("button", { name });
+	one!.scrollIntoView({ block: "center" });
+	await at.user.mouse.move(one!);
 	await at.user.mouse.down();
 	await after(ms);
 	await at.user.mouse.up();
@@ -420,4 +422,101 @@ it("keeps the head's words clear of its buttons in Vietnamese too", async () => 
 		}
 	}
 	assert.equal(at.screen.queryAllByRole("tab").length, 3);
+});
+
+for (const ms of [50, 100, 200])
+	it(`takes the first press on the rarer buttons too when it is held ${ms} ms`, async () => {
+		const stages = [STAGES[0]!, { ...STAGES[1]!, branch: "main" }];
+		const target = { ...TARGET, branch: "main" };
+		const doing = { change: 1, stage: "Push", commit: sha("a") };
+		const failing = (letter: string) => [submit(3, sha(letter)), check(3, sha(letter), "fail")];
+		const { page: at } = await opened(
+			[
+				["approve", { revision: 1 }],
+				propose(stages),
+				["decideWorkflow", { name: "Release", version: 1, accept: true }],
+				...[open("Stop button"), ...waiting(1, "a")],
+				["decideStage", { ...doing, seen: 1, lost: [], ...target, decision: "approved" }],
+				["begin", { run: "r1", doing: { ...doing, caller }, target }],
+				["looked", { doing: { ...doing, caller }, arrived: ["there"] }],
+				...[open("Photo picker"), ...waiting(2, "d"), open("Sign-ins kept"), ...failing("b"), ...failing("c")],
+				propose([{ ...stages[0]!, items: ["other"] }, stages[1]!]),
+			],
+			"owner",
+		);
+		document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = "380px";
+		await show(at);
+		await hold(at, "Let it pass", ms);
+		await waitFor(() => assert.equal(calls(at, "decideStage").at(-1)?.decision, "arrived"));
+		await settled();
+		await hold(at, "Send back", ms);
+		await at.user.type(await at.screen.findByRole("textbox"), "Too wide");
+		await settled();
+		await hold(at, "Send back", ms);
+		await waitFor(() => assert.equal(calls(at, "decideStage").at(-1)?.note, "Too wide"));
+		await settled();
+		await hold(at, "Drop", ms);
+		await waitFor(() => assert.equal(calls(at, "dropChange").length, 1));
+		await settled();
+		await hold(at, "Decline", ms);
+		await waitFor(() => assert.deepEqual(calls(at, "decideWorkflow").at(-1)?.accept, false));
+		assert.equal(calls(at, "decideStage").length, 2);
+	});
+
+it("asks right under the title, and keeps the same room around each change's buttons", async () => {
+	const { page: at } = await opened([
+		...ACCEPTED,
+		...[open("Stop button"), ...waiting(1, "a"), open("Sign-ins kept")],
+		...["b", "c"].flatMap((letter) => [submit(2, sha(letter)), check(2, sha(letter), "fail")]),
+		propose([{ ...STAGES[0]!, items: ["other"] }, STAGES[1]!]),
+	]);
+	const board = document.querySelector<HTMLElement>("[data-swarm-board]")!;
+	await show(at);
+	assert.ok(at.screen.getByText("Run Push for aaaaaaa?"));
+	assert.ok(at.screen.getByText("Two commits failed. Let it go on?"));
+	assert.ok(at.screen.getByText("Accept it for new changes?"));
+	const rows = [...document.querySelectorAll("[data-swarm-change], [data-swarm-proposal]")];
+	for (const width of [380, 800]) {
+		board.style.width = `${width}px`;
+		await after(100);
+		const above = rows.map((row) => {
+			const actions = row.querySelector("button")!.parentElement!;
+			const [box, last] = [actions.getBoundingClientRect(), actions.previousElementSibling!.getBoundingClientRect()];
+			assert.equal(
+				row.getBoundingClientRect().bottom - box.bottom >= 12,
+				true,
+				`${width}: below ${row.textContent}`,
+			);
+			return Math.round(box.top - last.bottom);
+		});
+		assert.equal(above[0]! >= 8, true, `${width}: ${above}`);
+		assert.deepEqual(above, Array(3).fill(above[0]), `${width}`);
+	}
+});
+
+it("folds what a proposal leaves as it is, and hangs a wrapped line under its own text", async () => {
+	const long = "Reload while a dialog is open and see that nothing typed before it is lost, twice in a row";
+	const { page: at } = await opened([...ACCEPTED, propose([{ ...STAGES[0]!, items: ["narrow", long] }, STAGES[1]!])]);
+	document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = "380px";
+	await show(at);
+	const shown = document.querySelector("[data-swarm-proposal] > pre")!;
+	assert.deepEqual(
+		[...shown.children].map((line) => line.textContent),
+		["  Self-check", `+    • ${long}`],
+	);
+	const line = shown.querySelector("ins")!.firstChild!;
+	const left = (at: number) => {
+		const range = document.createRange();
+		range.setStart(line, at);
+		range.setEnd(line, at + 1);
+		return range.getBoundingClientRect();
+	};
+	const start = left(7);
+	const wrapped = Array.from({ length: long.length }, (_, i) => left(7 + i)).filter(({ top }) => top > start.top + 5);
+	assert.equal(wrapped.length > 0, true);
+	assert.equal(Math.abs(Math.min(...wrapped.map(({ left }) => left)) - start.left) < 2, true);
+	const whole = at.screen.getByText("Show the whole workflow");
+	assert.equal(at.screen.getByText(/git push origin/).checkVisibility(), false);
+	await at.user.click(whole);
+	assert.equal(at.screen.getByText(/git push origin/).checkVisibility(), true);
 });

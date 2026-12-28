@@ -180,7 +180,7 @@ function roughly(push: Push): string {
 const sameCommands = (a: Pick<Stage, "commands">, b: Pick<Stage, "commands">) =>
 	JSON.stringify(a.commands) === JSON.stringify(b.commands);
 /** Whether they do nothing but one plain push to origin. In doubt they do more. */
-const onlyPush = ({ commands = [] }: Pick<Stage, "commands">) =>
+export const onlyPush = ({ commands = [] }: Pick<Stage, "commands">) =>
 	commands.length === 1 &&
 	/^git push(?: (?:-[qvuf]|--quiet|--verbose|--set-upstream|--force|--force-with-lease|--atomic))*(?: origin(?: \w[\w./:-]*)?)?$/.test(
 		commands[0]!.trim(),
