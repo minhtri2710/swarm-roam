@@ -693,3 +693,37 @@ for (const [commands, says] of [
 		const text = document.querySelector("[data-swarm-change='1']")!.textContent!;
 		assert.equal(text.includes("only that the commit arrived"), says);
 	});
+
+for (const ms of [0, 50, 100, 200])
+	it(`hides the line of a folder on a machine that is away, one by a double press, held ${ms} ms`, async () => {
+		const path = (n: number) => `/tmp/swarm-stages-501/_stage-0198a7c2-1111-7000-8000-00000000000${n}`;
+		const holds = (n: number): Act => [
+			"holds",
+			{ id: path(n).slice(-36), machine: "studio", path: path(n), pid: 999_999, host: "studio" },
+		];
+		const { page: at, now } = await opened([["approve", { revision: 1 }], holds(1), holds(2)]);
+		await waitFor(() => assert.equal(at.screen.queryByRole("tab", { name: "Changes" }) === null, false), {
+			timeout: 20_000,
+		});
+		document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = "380px";
+		await show(at);
+		await waitFor(() => assert.equal(at.screen.getAllByRole("button", { name: "Hide" }).length, 2));
+		assert.equal(at.screen.getAllByText(/deletes nothing/)[0]!.textContent!.includes(path(1)), true);
+		await settled();
+		await at.user.mouse.move(at.screen.getAllByRole("button", { name: "Hide" })[0]!);
+		for (const wait of [300, 0]) {
+			await at.user.mouse.down();
+			await after(ms);
+			await at.user.mouse.up();
+			await after(wait);
+		}
+		await settled();
+		assert.deepEqual(calls(at, "hideKept"), [{ path: path(1) }]);
+		assert.equal(at.screen.getAllByRole("button", { name: "Hide" }).length, 1);
+		// Also once the swarm is finished: the folder may still be there.
+		await now(["finish", { summary: "Done" }]);
+		await at.screen.findByText("Finished");
+		await settled();
+		await hold(at, "Hide", ms);
+		await waitFor(() => assert.equal(at.screen.queryByRole("tab", { name: "Changes" }) === null, true));
+	});

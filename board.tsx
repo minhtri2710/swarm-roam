@@ -177,7 +177,7 @@ export function Board({ held, workspace }: Props) {
 				</Tabs.Panel>
 				{changes ? (
 					<Tabs.Panel className={styles.panel} value="changes">
-						<Changes decide={decide} flow={flow} />
+						<Changes decide={decide} flow={flow} hides={held.can.decide} />
 					</Tabs.Panel>
 				) : null}
 			</Tabs.Root>

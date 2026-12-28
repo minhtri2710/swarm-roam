@@ -425,6 +425,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				/** With what the person saw of it, as `ChangeView` has it: `commit` is empty before the first, `seen` 0 before evidence. */
 				dropChange: method(obj({ ...DOING, seen: int({ min: 0 }), needs: Needs, lost: arr(RunId) })),
 				decideWorkflow: method(obj({ name: str(), version: int(), accept: bool() })),
+				/** Takes a folder kept as `away` off the board; it deletes nothing. */
+				hideKept: method(obj({ path: str() })),
 				propose: method(obj({ ...PROPOSAL, by: By }), int()),
 				openChange: method(obj({ title: TITLE, folder: FOLDER, after: After, workflow: opt(str()) }), int()),
 				updateChange: method(obj({ change: int(), after: opt(After), folder: opt(FOLDER) })),
@@ -462,7 +464,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 		})
 		.changeTick("read", { gives: ["swarm", "flow"] })
 		.changeTick("decide", {
-			gives: ["read", "approve", "edit", "stop", "decideStage", "dropChange", "decideWorkflow"],
+			gives: ["read", "approve", "edit", "stop", "decideStage", "dropChange", "decideWorkflow", "hideKept"],
 		})
 		.changeTick("work", {
 			gives: [

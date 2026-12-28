@@ -106,6 +106,10 @@
 	padding-block: var(--semantic-dimension-space-padding-x-small);
 }
 
+.kept {
+	margin-block-end: var(--semantic-dimension-space-gap-medium);
+}
+
 .change {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -129,13 +133,18 @@
 	margin-block-start: var(--semantic-dimension-space-gap-small);
 }
 
+.kept > .actions {
+	position: relative;
+	margin-block: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-medium);
+}
+
 .change > .actions {
 	position: relative;
 	margin-block-end: var(--semantic-dimension-space-gap-small);
 }
 
 /* Without buttons it takes no room. */
-.change > .actions:not(:has(button)) {
+:is(.change, .kept) > .actions:not(:has(button)) {
 	display: none;
 }
 

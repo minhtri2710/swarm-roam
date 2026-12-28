@@ -55,7 +55,7 @@ export async function talkedIn(team: WorkspaceId, working?: string): Promise<Wor
 }
 
 /** What only a person may call. */
-const PEOPLE = ["approve", "decideWorkflow", "decideStage", "dropChange"];
+const PEOPLE = ["approve", "decideWorkflow", "decideStage", "dropChange", "hideKept"];
 
 export type Act = readonly [method: string, args: unknown];
 

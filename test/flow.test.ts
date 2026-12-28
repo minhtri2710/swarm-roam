@@ -17,6 +17,7 @@ import { ids, type KindServer, kindServer, refused } from "@earendil-works/pi-ro
 import { type Plan, Run, type Stage, type SwarmId, SwarmKind } from "../contract.ts";
 import { swarmPlugin } from "../plugin.ts";
 import server from "../server.ts";
+import { Folders } from "../src/folders.ts";
 import { decidedText } from "../src/prompts.ts";
 import { lineOf } from "../src/runs.ts";
 import { Workflows } from "../src/workflows.ts";
@@ -169,7 +170,7 @@ it("lets only who may edit Swarm's settings accept a workflow, and tells the coo
 it("gives agents no way to approve a stage, drop as a person or accept a workflow", async () => {
 	const swarm = await pushing("Agents");
 	const granted = await k.granted({ kind: "worker", session }, place, swarm);
-	for (const member of ["approve", "decideStage", "dropChange", "decideWorkflow"])
+	for (const member of ["approve", "decideStage", "dropChange", "decideWorkflow", "hideKept"])
 		assert.equal(granted.includes(member), false, member);
 	assert.ok(granted.includes("submit"));
 	assert.equal((await flowOf(swarm)).changes[0]!.needs, "approval");
@@ -1286,4 +1287,29 @@ it("takes no name, reason, title or folder from an agent that can draw a line of
 		);
 	}
 	assert.equal((await flowOf(swarm)).changes.length, 1);
+});
+
+it("hides a kept folder for a person only while its machine is away, and shows it again for another reason", async () => {
+	const swarm = await working("Hides");
+	const other = await working("HidesNot");
+	const path = "/tmp/swarm-stages-501/_stage-x";
+	const folder = { id: "kept-x", machine: "m", path, pid: 999_999, host: "h" };
+	const folders = <T>(act: (of: Awaited<ReturnType<typeof stored>>, ctx: Call) => Promise<T>) =>
+		k.host.root(async (ctx) => act(await stored(ctx), ctx), context);
+	const stored = (ctx: Call) => ctx.get(Folders, {});
+	const kept = async () => (await flowOf(swarm)).kept?.map(({ why }) => why);
+	const hide = (from = swarm) => as(boss, from, (decide, ctx) => decide.hideKept({ path }, ctx));
+	await folders((of, ctx) => of.put({ swarm, workspace: place, folder, kept: "unsure" }, ctx));
+	await refused(hide(), "invalid", "changeMoved");
+	await folders((of, ctx) => of.keep({ id: folder.id, why: "away" }, ctx));
+	await refused(hide(other), "invalid", "changeMoved");
+	assert.deepEqual(await kept(), ["away"]);
+	await hide();
+	assert.equal(await kept(), undefined);
+	// Swarm still has it, and still can't reach it.
+	await folders((of, ctx) => of.keep({ id: folder.id, why: "away" }, ctx));
+	assert.equal(await kept(), undefined);
+	await folders((of, ctx) => of.keep({ id: folder.id, why: "failed" }, ctx));
+	assert.deepEqual(await kept(), ["failed"]);
+	await folders((of, ctx) => of.drop({ id: folder.id }, ctx));
 });

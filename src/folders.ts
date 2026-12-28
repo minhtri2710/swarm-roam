@@ -2,6 +2,7 @@
 // one here before it makes it and takes it back once it is gone; of a killed worker, the server clears it.
 import { hostname } from "node:os";
 import {
+	bool,
 	type Context,
 	type Ctx,
 	type FacetHost,
@@ -26,8 +27,8 @@ import { swarmPlugin } from "../plugin.ts";
 import { ownerOf, STAGE } from "./git.ts";
 import { settingsOf } from "./shell.ts";
 
-/** `kept`: why it stays, once it could not be cleared. */
-const Held = obj({ swarm: str(), workspace: WorkspaceId, folder: StageFolder, kept: opt(Kept) });
+/** `kept`: why it stays, once it could not be cleared; `hidden`: a person took its line off the board. */
+const Held = obj({ swarm: str(), workspace: WorkspaceId, folder: StageFolder, kept: opt(Kept), hidden: opt(bool()) });
 type Held = Static<typeof Held>;
 
 const Stored = swarmPlugin.document("stage-folders", {
@@ -45,6 +46,8 @@ export const Folders = swarmPlugin.local("stage-folders-store", {
 		folders: map(Held),
 		put: method(Held),
 		keep: method(obj({ id: str(), why: Kept })),
+		/** Until it stays for another reason than `away`. */
+		hide: method(obj({ id: str() })),
 		drop: method(obj({ id: str() })),
 	},
 });
@@ -63,7 +66,16 @@ export function serveFolders(host: FacetHost<PiRoamPrincipal>): void {
 			keep: async ({ id, why }, ctx) => {
 				await stored.change((draft) => {
 					const held = draft.folders[id];
-					if (held !== undefined) held.kept = why;
+					if (held === undefined) return;
+					held.kept = why;
+					if (why !== "away") delete held.hidden;
+				}, ctx);
+				return null;
+			},
+			hide: async ({ id }, ctx) => {
+				await stored.change((draft) => {
+					const held = draft.folders[id];
+					if (held !== undefined) held.hidden = true;
 				}, ctx);
 				return null;
 			},

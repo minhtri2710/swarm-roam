@@ -81,10 +81,10 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - Of your own git settings a stage gets a copy, taken before the push address is compared with the one you approved, and
   only of those for signing in, reaching the remote and your name (`credential`, `url`, `http`, `ssh`, `user` and the
   like). Changing yours while a command runs changes nothing. If they
-  changed since your approval, nothing runs: the change names the settings by their keys, and you approve again. The copy
+  changed since your approval, nothing runs: the change names the settings by their keys, and you approve again. Beside an approval the board names those that can redirect git or run a program, and counts the others. The copy
   lies in the stage's repository, readable only by you, and goes with it. Of a killed worker or server Swarm clears it
   within seconds, or once it starts again; a folder it can't prove to be its own, or can't
-  delete at a second try, stays. The **Changes** tab then shows its path and why: it may hold a password, so delete it once nothing uses it. For a stage on another machine than this Pi's that is not
+  delete at a second try, stays. The **Changes** tab then shows its path and why: it may hold a password, so delete it once nothing uses it. **Hide**, for one on a machine that can't be reached, only takes that line off the board; it comes back if the folder stays for another reason. For a stage on another machine than this Pi's that is not
   tested: its folder may stay there, and what runs in it may go on. A sign-in that only the repository's own settings name is not in it: a push that fails
   then says so. Set it in your global settings.
 - Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files

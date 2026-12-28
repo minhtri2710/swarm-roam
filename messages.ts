@@ -62,6 +62,8 @@ export const messages = swarmPlugin.messages({
 					away: "It is on another machine, or that can't be reached.",
 				}[why]
 			} It may hold a password from your git settings. Delete it once nothing uses it.`,
+		hide: "Hide",
+		hideSays: (path: string) => `Hide takes this line off the board and deletes nothing: ${path} stays where it is.`,
 		needsYou: "Needs you",
 		changeDone: "done",
 		changeDropped: "dropped",
@@ -247,6 +249,8 @@ export const messages = swarmPlugin.messages({
 					away: "Nó nằm trên máy khác, hoặc máy đó không truy cập được.",
 				}[why]
 			} Trong đó có thể có mật khẩu từ cài đặt git của bạn. Hãy xóa khi không còn gì dùng nó.`,
+		hide: "Ẩn",
+		hideSays: (path: string) => `Ẩn chỉ bỏ dòng này khỏi bảng, không xóa gì: ${path} vẫn ở đó.`,
 		needsYou: "Cần bạn",
 		changeDone: "đã xong",
 		changeDropped: "đã bỏ",

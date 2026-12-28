@@ -132,7 +132,48 @@ function useKept() {
 	return { list, onClickCapture };
 }
 
-export function Changes({ flow, decide }: { readonly flow: FlowView; readonly decide: Decide | undefined }) {
+function KeptFolder({
+	path,
+	why,
+	hides,
+}: NonNullable<FlowView["kept"]>[number] & { readonly hides: Decide | undefined }) {
+	const { t } = useMessages(messages);
+	const action = useAction(hides);
+	const { place, tooSoon, said } = useSteady(why);
+	const press = (event: MouseEvent<HTMLElement>) => {
+		if (!tooSoon(event)) void action.run((ctx) => hides!.hideKept({ path }, ctx));
+	};
+	const may = hides !== undefined && why === "away";
+	return (
+		<div className={styles.kept}>
+			<code>{path}</code>
+			<Text>{t("keptWhy", why)}</Text>
+			{may ? <Text>{t("hideSays", path)}</Text> : null}
+			<div className={styles.actions} data-swarm-buttons="" ref={place}>
+				{may ? (
+					<>
+						<Button hierarchy="secondary" onClick={press} pending={action.pending}>
+							{t("hide")}
+						</Button>
+						{said}
+					</>
+				) : null}
+			</div>
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}
+
+/** `hides`: also in a finished swarm, whose folders may still be there. */
+export function Changes({
+	flow,
+	decide,
+	hides,
+}: {
+	readonly flow: FlowView;
+	readonly decide: Decide | undefined;
+	readonly hides: Decide | undefined;
+}) {
 	const { t } = useMessages(messages);
 	const open = flow.changes.filter(({ status }) => status === "open");
 	const closed = flow.changes.filter(({ status }) => status !== "open");
@@ -174,10 +215,7 @@ export function Changes({ flow, decide }: { readonly flow: FlowView; readonly de
 				<section className={styles.apart}>
 					<strong>{t("keptTitle")}</strong>
 					{flow.kept.map(({ path, why }) => (
-						<div key={path}>
-							<code>{path}</code>
-							<Text>{t("keptWhy", why)}</Text>
-						</div>
+						<KeptFolder hides={hides} key={path} path={path} why={why} />
 					))}
 				</section>
 			)}

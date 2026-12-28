@@ -178,7 +178,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 	const stored = FlowValue.at(self, thing);
 	const store = self.get(Workflows, {});
 	const { rows } = self.get(Runs, {});
-	const { folders } = self.get(Folders, {});
+	const { folders, hide } = self.get(Folders, {});
 
 	const unfinished = () => {
 		if (swarm().finished !== undefined) throw new Error("This swarm is finished");
@@ -349,8 +349,8 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		members: {
 			flow: () =>
 				self.derive([stored.value, store.workflows, rows, folders], ([flow, workflows, runs, all]) => {
-					const kept = Object.values(all).flatMap(({ swarm, folder: { path }, kept: why }) =>
-						swarm === thing && why !== undefined ? [{ path, why }] : [],
+					const kept = Object.values(all).flatMap(({ swarm, folder: { path }, kept: why, hidden }) =>
+						swarm === thing && why !== undefined && !hidden ? [{ path, why }] : [],
 					);
 					return { ...viewOf(thing, flow, workflows, runs), ...(kept.length === 0 ? {} : { kept }) };
 				}),
@@ -436,6 +436,18 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					return workflowText(args);
 				};
 				await announced(save, ctx, { workflow: { name: args.name, version: args.version } });
+				return null;
+			},
+			hideKept: async ({ path }: { path: string }, ctx: Call) => {
+				await mayDecideHere(ctx);
+				const held = Object.values(folders.value).find(
+					(one) => one.swarm === thing && one.folder.path === path && one.kept === "away",
+				);
+				if (held === undefined)
+					throw invalid("args", "No such folder is kept on a machine that is away", {
+						message: messages.message("changeMoved"),
+					});
+				await hide({ id: held.folder.id }, ctx);
 				return null;
 			},
 			propose: async (proposal: Pick<Workflow, "name" | "stages" | "why"> & { by: string }, ctx: Call) => {
