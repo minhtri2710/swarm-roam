@@ -90,8 +90,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files
   that need a git filter, as Git LFS does, runs no commands and says so. Folders of submodules are empty, which the result
   says.
-- Names of workflows, stages and changes are one line without invisible characters, such as a zero-width space, so that
-  two that look the same are the same. Letters that only look alike are not told apart.
+- Names of workflows, stages and changes are one line without invisible characters, such as a zero-width space. Two
+  names can still look the same: letters that look alike, or one letter written in two ways, are not told apart.
 - On the board an agent's commands and items have a line down their left side, however they wrap; Swarm's own rules have
   none. A tab or more than three spaces in a command are shown as a mark, such as *[160 spaces]*. What runs is unchanged.
 - An address that can't be shown as what it is, for example with a `?` before the `@`, is refused. The same address with
