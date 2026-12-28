@@ -198,7 +198,7 @@ it("keeps the keyboard's place: into the form, back to its button, and never ont
 	at.screen.getByRole("button", { name: "Approve and start" }).focus();
 	await at.user.keyboard("{Enter}");
 	await at.screen.findByRole("button", { name: "Stop members" });
-	assert.equal(focused(), "Approved");
+	assert.equal(focused(), "Nobody is working");
 	await at.user.keyboard("{Enter}");
 	await at.loaded();
 	assert.equal(calls(at, "stop").length, 0);
@@ -268,7 +268,8 @@ for (const phone of [false, true])
 			await settled();
 			const stop = spot(await button(at, "Stop members"));
 			await twice(at, "Approve and start", gap);
-			await at.screen.findByText("Approved");
+			await waitFor(() => assert.equal(at.screen.queryByText("Waiting for your approval"), null));
+			assert.ok(at.screen.getByText("1 of 3 working"));
 			assert.deepEqual(spot(await button(at, "Stop members")), stop);
 			await settled();
 			assert.deepEqual([calls(at, "approve").length, calls(at, "stop").length], [round + 1, 0], `${gap}`);
@@ -278,7 +279,7 @@ for (const phone of [false, true])
 		const approve = spot(await button(at, "Approve and start"));
 		await settled();
 		await twice(at, "Stop members", 350);
-		await at.screen.findByText("Waiting for your approval");
+		await at.screen.findByText("Nobody is working");
 		assert.deepEqual(spot(await button(at, "Approve and start")), approve);
 		await settled();
 		assert.deepEqual([calls(at, "approve").length, calls(at, "stop").length], [GAPS.length, 1]);
@@ -445,18 +446,19 @@ it("offers to stop a member that still works beside a changed plan's approval", 
 		at.screen
 			.getAllByRole("button", { name: /Approve and start|Stop members/ })
 			.map((one: HTMLElement) => one.textContent);
-	await at.screen.findByText("Approved");
+	await at.screen.findByText("Nobody is working");
 	await now([
 		"started",
 		{ revision: 3, base: "abcdef1234", members: PLAN.members.map((one) => ({ ...one, started: true })) },
 	]);
 	await now(["plan", { ...PLAN, goal: "Another" }]);
-	await at.screen.findByText("Waiting for your approval. Members still work.");
-	assert.deepEqual(buttons(), ["Approve and start", "Stop members"]);
+	await at.screen.findByText("Waiting for your approval");
+	assert.ok(at.screen.getByText("1 of 3 working"));
+	assert.deepEqual(buttons(), ["Stop members", "Approve and start"]);
 	await at.loaded();
 	await settled();
 	await at.user.click(at.screen.getByRole("button", { name: "Stop members" }));
-	await at.screen.findByText("Waiting for your approval");
+	await at.screen.findByText("Nobody is working");
 	assert.deepEqual(buttons(), ["Approve and start"]);
 	assert.equal(document.activeElement?.textContent, "Waiting for your approval");
 });
@@ -566,6 +568,50 @@ it("points a line at whom it is for, however close the bees are", async () => {
 		assert.ok((x2! - x1!) * (to.x - from.x) + (y2! - y1!) * (to.y - from.y) > 0, `line ${index}`);
 	}
 });
+
+it("has a low head: two lines of the goal, then the state and both buttons in one row", async () => {
+	const goal = "Run the page tests of six plugins on the new version, and say what fails and why";
+	const { page: at } = await opened([APPROVE], "participant", { ...PLAN, goal });
+	const box = (one: Element) => one.getBoundingClientRect();
+	const head = document.querySelector("[data-swarm-board] > div")!;
+	const state = document.querySelector("[data-swarm-state]")!;
+	const board = document.querySelector<HTMLElement>("[data-swarm-board]")!;
+	const [stop, edit] = [await button(at, "Stop members"), await button(at, "Edit plan")];
+	for (const width of [320, 400, 800]) {
+		board.style.width = `${width}px`;
+		await after(100);
+		assert.equal(box(stop).top, box(edit).top, `${width}`);
+		assert.ok(box(edit).right <= box(board).right, `${width}`);
+		assert.ok(state.scrollWidth <= state.clientWidth, `${width}: the state is cut`);
+		assert.equal(box(state).bottom > box(stop).top, width > 320, `${width}`);
+		assert.ok(box(head).height <= (width === 320 ? 180 : 140), `${width}: ${box(head).height}`);
+		assert.equal(at.screen.queryByRole("button", { name: "Show all" }) !== null, width < 800, `${width}`);
+	}
+});
+
+it("marks only the chosen tab, also with the mouse on another", async () => {
+	const { page: at } = await opened([APPROVE]);
+	const tab = (name: string) => at.screen.getByRole("tab", { name });
+	await at.user.click(tab("Members"));
+	await at.user.mouse.move(tab("Graph"));
+	assert.ok(tab("Graph").matches(":hover"));
+	assert.equal(getComputedStyle(tab("Graph"), "::after").content, "none");
+	const line = document.querySelector('[role="tablist"] > :not([role="tab"])')!;
+	await waitFor(() => assert.equal(line.getBoundingClientRect().left, tab("Members").getBoundingClientRect().left));
+	assert.ok(line.getBoundingClientRect().height >= 2);
+});
+
+for (const width of [320, 800])
+	it(`picks no tab by a double press on Approve, ${width} wide`, async () => {
+		const { page: at } = await opened();
+		document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = `${width}px`;
+		await twice(at, "Approve and start", 350);
+		await button(at, "Stop members");
+		await settled();
+		assert.equal(at.screen.getByRole("tab", { name: "Board" }).getAttribute("aria-selected"), "true");
+		await at.user.click(at.screen.getByRole("tab", { name: "Members" }));
+		assert.equal(at.screen.getByRole("tab", { name: "Members" }).getAttribute("aria-selected"), "true");
+	});
 
 it("folds a long post", async () => {
 	const text = "a long line ".repeat(40).trim();

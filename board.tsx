@@ -41,6 +41,8 @@ export function Board({ held, workspace }: Props) {
 	const [edited, setEdited] = useState(false);
 	const stateLine = useRef<HTMLParagraphElement>(null);
 	const [picked, setPicked] = useState<string>();
+	// The tabs move up to where Approve was: a second press of a double one picks none.
+	const slid = useTooSoon(String(swarm.approved), false);
 	const decide = swarm.finished === undefined ? held.can.decide : undefined;
 	const edit = (on: boolean) => {
 		setEditing(on);
@@ -63,16 +65,35 @@ export function Board({ held, workspace }: Props) {
 		};
 	};
 	const draft = !swarm.approved && swarm.finished === undefined;
-	const working = swarm.members.some(({ name }) => rowOf(name)?.run.kind === "busy");
+	const working = swarm.members.filter(({ name }) => rowOf(name)?.run.kind === "busy").length;
+	const waiting = draft ? (
+		<Text className={`${styles.faded} ${styles.waiting}`} ref={stateLine} tabIndex={-1}>
+			{t("draft")}
+		</Text>
+	) : null;
 	const left = LEFT.flatMap((status) => swarm.tasks.filter((task) => task.status === status));
 	const done = swarm.tasks.filter(({ status }) => status === "done");
 	return (
 		<div className={styles.board} data-swarm-board="">
 			<div className={styles.head}>
 				<Bee crowned large state={bee(COORDINATOR).state} />
-				<Stack gap="small">
-					<Fold lines={3} text={swarm.goal} />
-					{decide === undefined ? null : (
+				<Fold lines={2} text={swarm.goal} />
+				<div className={styles.now}>
+					<Text
+						className={`${styles.faded} ${styles.state}`}
+						data-swarm-state=""
+						ref={draft ? undefined : stateLine}
+						tabIndex={-1}
+					>
+						{swarm.finished !== undefined
+							? t("finished")
+							: session === undefined
+								? swarm.approved && t("running")
+								: t("working", working, swarm.members.length)}
+					</Text>
+					{decide === undefined ? (
+						waiting
+					) : (
 						<Actions
 							decide={decide}
 							edited={edited}
@@ -80,21 +101,24 @@ export function Board({ held, workspace }: Props) {
 							onGone={() => stateLine.current?.focus()}
 							subagents={subagents}
 							swarm={swarm}
-							working={working}
+							waiting={waiting}
+							working={working > 0}
 						/>
 					)}
-					{/* Below the buttons: its length must not move them under the pointer. */}
-					<Text className={styles.faded} data-swarm-state="" ref={stateLine} tabIndex={-1}>
-						{swarm.finished !== undefined
-							? t("finished")
-							: swarm.approved
-								? t("running")
-								: t(working ? "draftWorking" : "draft")}
-					</Text>
-					{swarm.finished === undefined ? null : <Fold lines={3} text={swarm.finished} />}
-				</Stack>
+					{swarm.finished === undefined ? null : (
+						<div className={styles.result}>
+							<Fold lines={2} text={swarm.finished} />
+						</div>
+					)}
+				</div>
 			</div>
-			<Tabs.Root onValueChange={setPicked} value={picked ?? (draft ? "members" : "board")}>
+			<Tabs.Root
+				className={styles.tabs}
+				onValueChange={(tab, { event }) => {
+					if (!slid(event)) setPicked(tab);
+				}}
+				value={picked ?? (draft ? "members" : "board")}
+			>
 				<Tabs.List aria-label={t("kindTitle")}>
 					<Tabs.Tab value="board">{t("board")}</Tabs.Tab>
 					<Tabs.Tab value="members">{t("members")}</Tabs.Tab>
@@ -240,18 +264,35 @@ function Post({ note, bee }: { readonly note: Note; readonly bee: (name: string)
 	);
 }
 
-/** A text, a long one cut after `lines` lines until opened. */
+/** A text, one that is longer cut after `lines` lines until opened. */
 function Fold({ text, lines = 4 }: { readonly text: string; readonly lines?: number }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
-	const long = text.length > lines * 60 || text.split("\n").length > lines;
+	const [long, setLong] = useState(false);
+	const shown = useRef<HTMLParagraphElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: another text is measured again
+	useLayoutEffect(() => {
+		const at = shown.current;
+		if (open || at === null) return;
+		const measure = () => setLong(at.scrollHeight > at.clientHeight + 1);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(at);
+		return () => observer.disconnect();
+	}, [open, text]);
 	return (
 		<div>
-			<Text className={`${styles.text} ${long && !open ? styles.folded : ""}`} style={{ WebkitLineClamp: lines }}>
+			<Text className={`${styles.text} ${open ? "" : styles.folded}`} ref={shown} style={{ WebkitLineClamp: lines }}>
 				{text}
 			</Text>
 			{long ? (
-				<Button aria-expanded={open} density="compact" hierarchy="tertiary" onClick={() => setOpen(!open)}>
+				<Button
+					aria-expanded={open}
+					className={styles.more}
+					density="compact"
+					hierarchy="tertiary"
+					onClick={() => setOpen(!open)}
+				>
 					{t(open ? "less" : "more")}
 				</Button>
 			) : null}
@@ -264,14 +305,14 @@ type Decide = NonNullable<Props["held"]["can"]["decide"]>;
 /** After a change of what the buttons offer, a second press of a double one may still come: it was meant for before. */
 const CALM_MS = 800;
 
-/** Whether a press comes too soon after `offer` changed on the page, or first showed. Nothing shows it. */
-function useTooSoon(offer: string) {
-	const changed = useRef(0);
+/** Whether a press comes too soon after `offer` changed on the page, or (`first`) first showed. Nothing shows it. */
+function useTooSoon(offer: string, first = true) {
+	const changed = useRef(first ? 0 : undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the time of each change of the offer
 	useLayoutEffect(() => {
-		changed.current = performance.now();
+		changed.current = changed.current === undefined ? Number.NEGATIVE_INFINITY : performance.now();
 	}, [offer]);
-	return (event: { readonly timeStamp: number }) => event.timeStamp - changed.current < CALM_MS;
+	return (event: { readonly timeStamp: number }) => event.timeStamp - (changed.current ?? 0) < CALM_MS;
 }
 
 function Actions({
@@ -279,6 +320,7 @@ function Actions({
 	decide,
 	subagents,
 	working,
+	waiting,
 	edited,
 	onEdit,
 	onGone,
@@ -288,6 +330,8 @@ function Actions({
 	readonly subagents: readonly SubagentRow[];
 	/** Whether a member works now, also while the plan waits for approval. */
 	readonly working: boolean;
+	/** What says that the plan waits, beside Approve. */
+	readonly waiting: ReactNode;
 	/** The plan's form was just closed: the keyboard goes on from the button that opened it. */
 	readonly edited: boolean;
 	readonly onEdit: () => void;
@@ -317,9 +361,20 @@ function Actions({
 		.map(({ conversation }) => conversation);
 	return (
 		<>
-			<div className={styles.actions}>
+			{/* Edit is last, at the edge, and Approve below: neither moves the others when it comes or goes. */}
+			<div className={styles.buttons}>
+				{stops ? (
+					<Button
+						hierarchy="secondary"
+						onClick={press((ctx) => decide.stop({ conversations }, ctx))}
+						pending={action.pending}
+					>
+						{t("stop")}
+					</Button>
+				) : null}
 				<Button
 					autoFocus={edited}
+					className={styles.edit}
 					disabled={action.pending}
 					hierarchy="tertiary"
 					onClick={(event) => {
@@ -328,14 +383,10 @@ function Actions({
 				>
 					{t("edit")}
 				</Button>
-				{swarm.approved ? (
-					// Keeps the place of Approve, so that Stop has its own and never moves.
-					<Button aria-hidden="true" className={styles.place} disabled key="place">
-						{t("approve")}
-					</Button>
-				) : (
+			</div>
+			{swarm.approved ? null : (
+				<div className={styles.actions}>
 					<Button
-						key="approve"
 						onClick={(event) => {
 							if (!unread(event)) press((ctx) => decide.approve({ revision }, ctx))(event);
 						}}
@@ -343,18 +394,9 @@ function Actions({
 					>
 						{t("approve")}
 					</Button>
-				)}
-				{stops ? (
-					<Button
-						className={styles.stop}
-						hierarchy="secondary"
-						onClick={press((ctx) => decide.stop({ conversations }, ctx))}
-						pending={action.pending}
-					>
-						{t("stop")}
-					</Button>
-				) : null}
-			</div>
+					{waiting}
+				</div>
+			)}
 			<ErrorLine text={action.error} />
 		</>
 	);

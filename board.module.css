@@ -10,9 +10,72 @@
 	z-index: 1;
 	display: grid;
 	grid-template-columns: auto 1fr;
-	gap: var(--semantic-dimension-space-gap-medium);
-	padding-block-end: var(--semantic-dimension-space-padding-medium);
+	gap: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-medium);
+	padding-block-end: var(--semantic-dimension-space-padding-small);
 	background: var(--semantic-color-background-canvas);
+}
+
+/* What goes on, and the buttons at the other edge. Where the line breaks is by the board's width, never by the words. */
+.now {
+	grid-column: 2;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.now > :not(.state, .buttons) {
+	grid-column: 1 / -1;
+}
+
+.state {
+	min-block-size: 1lh;
+	white-space: nowrap;
+}
+
+.buttons {
+	display: flex;
+	justify-content: end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* A button without a border lines up by its words. */
+.edit {
+	margin-inline-end: calc(-1 * var(--semantic-dimension-space-control-padding-inline-small));
+}
+
+.more {
+	margin-inline-start: calc(-1 * var(--semantic-dimension-space-control-padding-inline-x-small));
+}
+
+@container (inline-size < 30rem) {
+	.now {
+		grid-column: 1 / -1;
+	}
+}
+
+@container (inline-size < 22rem) {
+	.buttons {
+		grid-column: 1 / -1;
+	}
+}
+
+/* Pi's line under a tab the mouse is on looks like the chosen one's: only the chosen tab has a line. */
+.tabs [role="tab"]:not([data-active]) {
+	color: var(--semantic-color-text-secondary);
+}
+
+.tabs [role="tab"]:not([data-active])::after {
+	content: none;
+}
+
+.tabs [role="tab"]:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.tabs [role="tablist"] > :not([role="tab"]) {
+	block-size: var(--semantic-dimension-border-width-medium);
+	background: var(--semantic-color-border-information);
 }
 
 .panel > details {
@@ -25,6 +88,10 @@
 
 /* What the keyboard moves to stays clear of the fixed head, at its tallest with a folded goal. */
 .panel :is(button, summary) {
+	scroll-margin-block-start: 12rem;
+}
+
+.board:has(.waiting, .result) .panel :is(button, summary) {
 	scroll-margin-block-start: 18rem;
 }
 
@@ -156,14 +223,6 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
-}
-
-.place {
-	visibility: hidden;
-}
-
-.stop {
-	margin-inline-start: auto;
 }
 
 .line {
