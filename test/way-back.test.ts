@@ -219,7 +219,7 @@ it("opens a swarm in the version before, in this one, and in both again", { skip
 			ctx,
 		),
 	);
-	await asOwner((ctx) => told("a person approved stage Push", ctx));
+	await asOwner((ctx) => told('a person approved stage \\"Push\\"', ctx));
 	const [stored, now] = [await changes(), await state()];
 	assert.equal(now, before);
 	session = waits;

@@ -57,7 +57,7 @@ export async function approvalsTold(workspace: WorkspaceId): Promise<number> {
 	return caseServer().host.root(async (ctx) => {
 		const feed = await ctx.get(AgentConversation, { session: sessionOf(workspace)!, conversation });
 		const { items } = await withTicks(feed, "read")!.entries({ limit: 100, order: "descending" }, ctx);
-		return JSON.stringify(items).split("Approved: Ship the importer (3 members).").length - 1;
+		return JSON.stringify(items).split("Approved: 3 members can start.").length - 1;
 	}, context);
 }
 

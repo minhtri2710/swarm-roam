@@ -135,7 +135,7 @@ it("starts the members once a person approves, and tells the coordinator of a st
 		assert.equal(swarm.value.approved, false);
 
 		await decide.approve({ revision: swarm.value.revision }, ctx);
-		await told(`Approved: ${swarm.value.goal} (2 members).`, ctx);
+		await told("Approved: 2 members can start.", ctx);
 		await until(swarm, ({ members }) => members.every(({ started }) => started), within("the start", ctx));
 		const { subagents } = await agentOf(ctx);
 		const list = subagents as unknown as Parameters<typeof until<{ rows: readonly Row[] }>>[0];
@@ -191,12 +191,12 @@ for (const point of ["before", "after"] as const)
 		await approving;
 		const heard = () =>
 			asOwner(async (ctx) => {
-				await told("Approved: Check the docs (2 members).", ctx);
+				await told("Approved: 2 members can start.", ctx);
 				const { swarm: now } = withTicks(await swarmOf(ctx), "read")!;
 				await until(now, ({ members }) => members.every(({ started }) => started), within("the start", ctx));
 				await told("Done.", ctx);
 				const { view } = withTicks(await mainOf(ctx), "read")!;
-				return JSON.stringify(view.value).split("Approved: Check the docs (2 members).").length - 1;
+				return JSON.stringify(view.value).split("Approved: 2 members can start.").length - 1;
 			});
 		assert.equal(await heard(), 1);
 		t = await t.restart(context);
@@ -341,7 +341,7 @@ it("leaves a stop to be carried out that an older version takes for no approval"
 	});
 	// In this version's words and in the older one's.
 	const approvals = async () => [
-		await times("Approved: Check (1 member)."),
+		await times("Approved: 1 member can start."),
 		await times("A person approved the plan"),
 	];
 	assert.deepEqual(await approvals(), [1, 0]);

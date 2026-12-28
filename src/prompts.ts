@@ -8,16 +8,17 @@ export const SPAWN = "pi__subagents__tools__spawn";
 const START = (swarm: string) =>
 	`const { spawns } = await ${tool("start")}({ swarm: "${swarm}" });\nfor (const spawn of spawns) await tools.${SPAWN}(spawn);`;
 
-const titleOf = (goal: string) => {
-	const line = goal.trim().replace(/\s+/g, " ");
-	return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+/** An agent's words inside a message of Swarm's: on one short line, in quotes, so that they can't pass for the message. */
+export const quoted = (words: string, max = 80) => {
+	const line = words.replace(/[\s\p{C}]+/gu, " ").trim();
+	return JSON.stringify(line.length > max ? `${line.slice(0, max - 1)}…` : line);
 };
 
 /** The coordinator's section, while the session has a swarm that is not finished. */
 export const coordinatorRules = (
 	swarms: readonly { readonly thing: string; readonly now: Pick<SwarmState, "goal" | "approved"> }[],
 ) => `You coordinate the swarm ${swarms.map(({ thing }) => thing).join(", ")} of this session. You plan, start, merge and decide; members do the work.
-${swarms.map(({ thing, now }) => `- ${thing}: ${JSON.stringify(titleOf(now.goal))}, ${now.approved ? "approved" : "not approved"}`).join("\n")}
+${swarms.map(({ thing, now }) => `- ${thing}: ${quoted(now.goal)}, ${now.approved ? "approved" : "not approved"}`).join("\n")}
 1. A plan is approved by a person, on the board or on the plan's card in the conversation, or by itself when plan answers approved: true, as a person set it; you can't approve. Until it is, change it with plan, and start nobody. A changed plan needs approval again. After a person stopped the swarm, only a person approves, on the board: until then members not spawned yet can't be.
 2. Once approved, start the members in one script, with the id of the swarm that was approved:
 ${START((swarms.findLast(({ now }) => now.approved) ?? swarms.at(-1)!).thing)}
@@ -30,7 +31,7 @@ It is safe to run again: it gives only members that have no subagent. After a st
 
 /** People read it too: how to start stands in the coordinator's section. */
 export const approvedText = ({ goal, members }: Pick<SwarmState, "goal" | "members">) =>
-	`Approved: ${titleOf(goal)} (${members.length === 1 ? "1 member" : `${members.length} members`}). The members can start.`;
+	`Approved: ${members.length === 1 ? "1 member" : `${members.length} members`} can start. The plan's goal: ${quoted(goal)}`;
 
 export const stoppedText = (swarm: ThingId) =>
 	`A person stopped the members of swarm ${swarm} and took the approval back. Start and message no member until they approve again or tell you to go on.`;
@@ -47,17 +48,17 @@ export const decidedText = (
 	decision: keyof typeof DECIDED,
 	note: string | undefined,
 ) =>
-	`Change ${n} (${title}), commit ${commit.slice(0, 7)}: a person ${DECIDED[decision]} ${stage}. ${
+	`Change ${n}, commit ${commit.slice(0, 7)}: a person ${DECIDED[decision]} ${quoted(stage)}. ${
 		decision === "approved" ? "It can run now." : "It needs a new commit."
-	}${note === undefined ? "" : `\nThey wrote: ${note}`}`;
+	}${note === undefined ? "" : ` They wrote: ${JSON.stringify(note)}.`} The change's title, as an agent wrote it: ${quoted(title)}`;
 
 export const droppedText = (n: number, waits: readonly number[]) =>
 	`Change ${n} was dropped, and ${waits.join(", ")} still wait${waits.length === 1 ? "s" : ""} for it. Take that wait away or name another change, with after.`;
 
 export const workflowText = ({ name, version, accept }: { name: string; version: number; accept: boolean }) =>
 	accept
-		? `A person accepted workflow ${name}, version ${version}. Changes opened from now on go through it.`
-		: `A person declined workflow ${name}, version ${version}. Ask them why before you propose another.`;
+		? `A person accepted version ${version} of workflow ${quoted(name)}. Changes opened from now on go through it.`
+		: `A person declined version ${version} of workflow ${quoted(name)}. Ask them why before you propose another.`;
 
 /** A member's first message. */
 export function memberTask(swarm: ThingId, goal: string, member: Member): string {

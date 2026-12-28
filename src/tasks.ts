@@ -1,5 +1,6 @@
 // The task graph and the rules of checks, ported from pi-swarm: pure functions over the task list, which they change.
 import { MAX_TASKS, type Task, type TaskItem, type Verdict } from "../contract.ts";
+import { quoted } from "./prompts.ts";
 
 const partsOf = (tasks: readonly Task[], id: string) => tasks.filter(({ parent }) => parent === id);
 
@@ -86,12 +87,13 @@ export function applyItems(
 
 export const failureText = ({ sha, by, command, exitCode, output, summary }: Verdict): string =>
 	[
-		`${sha.slice(0, 12)}, checked by ${by}`,
-		...(command === undefined ? [] : [`${command}: ${exitCode === null ? "killed" : `exit ${exitCode}`}`, output]),
-		summary,
-	]
-		.filter(Boolean)
-		.join("\n");
+		`Commit ${sha.slice(0, 12)}, checked by ${quoted(by)}.`,
+		...(command === undefined
+			? []
+			: [`${exitCode === null ? "Killed" : `Exit ${exitCode}`}: ${quoted(command, 2_000)}.`]),
+		...(output ? [`Its output: ${JSON.stringify(output)}.`] : []),
+		...(summary ? [`The checker wrote: ${JSON.stringify(summary)}.`] : []),
+	].join(" ");
 
 const failureList = (failures: readonly Verdict[]) =>
 	failures.map((failure, index) => `${index + 1}. ${failureText(failure)}`).join("\n");
@@ -139,7 +141,7 @@ export function judge(
 		const failures = isNew ? [...counted, verdict] : counted;
 		task.failures = failures;
 		if (isNew && failures.length === 2)
-			told.notice = `Task ${id} (${task.owner}) failed its check on two commits since its last pass. Change course: split the task, give it to another member, or fix its brief.\n${failureList(failures)}`;
+			told.notice = `Task ${quoted(id)} (${task.owner}) failed its check on two commits since its last pass. Change course: split the task, give it to another member, or fix its brief.\n${failureList(failures)}`;
 		if (finished || task.repair !== undefined) {
 			delete told.notice;
 			const notice = repair(task, parts, verdict, finished, failedParts);
@@ -161,12 +163,12 @@ function repair(
 	if (task.repair !== undefined) {
 		if (!finished || task.repair.reported || task.repair.failure.sha === verdict.sha) return undefined;
 		task.repair = { ...task.repair, reported: true };
-		return `Task ${task.id} failed again after its one repair round. Stop work on it and ask the person how to go on.\n${failureList([task.repair.failure, verdict])}`;
+		return `Task ${quoted(task.id)} failed again after its one repair round. Stop work on it and ask the person how to go on.\n${failureList([task.repair.failure, verdict])}`;
 	}
 	const back = parts.filter(({ id }) => failedParts.includes(id));
 	if (back.length === 0)
-		return `Task ${task.id} failed with all its parts done. Find the faulty ones among ${parts.map(({ id }) => id).join(", ")}, then record the check again as a fail with failedParts naming them.\n${failureText(verdict)}`;
+		return `Task ${quoted(task.id)} failed with all its parts done. Find the faulty ones among ${parts.map(({ id }) => quoted(id)).join(", ")}, then record the check again as a fail with failedParts naming them.\n${failureText(verdict)}`;
 	for (const part of back) part.status = "open";
 	task.repair = { failure: verdict };
-	return `Task ${task.id} failed as a whole, so ${back.map(({ id, owner }) => `${id} (${owner})`).join(", ")} went back to open: the one repair round. Send each owner this failure.\n${failureText(verdict)}`;
+	return `Task ${quoted(task.id)} failed as a whole, so ${back.map(({ id, owner }) => `${quoted(id)} (${owner})`).join(", ")} went back to open: the one repair round. Send each owner this failure.\n${failureText(verdict)}`;
 }
