@@ -52,19 +52,24 @@ const NEAR_PX = 16;
 /**
  * Whether a press of the pointer was meant for another button of the card: one was pressed less than `CALM_MS` before (a
  * double press, and the board opened beside the chat moved the buttons), or one was just now where the press lands. It
- * looks back no longer than that: an answer being written below moves the card up line by line. The second press of one
- * not taken is not taken either.
+ * looks back no longer than that: an answer being written below moves the card up line by line. After a move sideways, as
+ * by the divider beside the chat, none is taken for `CALM_MS`. The second press of one not taken is not taken either.
  */
 function useSlid() {
 	const buttons = useRef<HTMLDivElement>(null);
 	const places = useRef<(readonly [Element, DOMRect])[][]>([]);
 	const last = useRef<{ readonly button: Element; readonly at: number }>(undefined);
 	const refused = useRef<{ readonly x: number; readonly y: number; readonly at: number }>(undefined);
+	const moved = useRef(Number.NEGATIVE_INFINITY);
+	const note = () => {
+		const now = [...(buttons.current?.children ?? [])].map((one) => [one, one.getBoundingClientRect()] as const);
+		const before = new Map(places.current.at(-1));
+		if (now.some(([one, { left }]) => Math.abs(left - (before.get(one)?.left ?? left)) >= 1))
+			moved.current = performance.now();
+		places.current = [...places.current.slice(1 - NOTES), now];
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it reads only what stays
 	useEffect(() => {
-		const note = () => {
-			const now = [...(buttons.current?.children ?? [])].map((one) => [one, one.getBoundingClientRect()] as const);
-			places.current = [...places.current.slice(1 - NOTES), now];
-		};
 		note();
 		const timer = setInterval(note, NOTE_MS);
 		return () => clearInterval(timer);
@@ -76,12 +81,15 @@ function useSlid() {
 		if (before !== undefined && before.button !== button && at - before.at < CALM_MS) return true;
 		const not = refused.current;
 		if (not !== undefined && at - not.at < CALM_MS && Math.hypot(x - not.x, y - not.y) < NEAR_PX) return true;
-		const other = places.current.some((then) =>
-			then.some(
-				([one, { left, right, top, bottom }]) =>
-					one !== button && x >= left && x <= right && y >= top && y <= bottom,
-			),
-		);
+		note();
+		const other =
+			at - moved.current < CALM_MS ||
+			places.current.some((then) =>
+				then.some(
+					([one, { left, right, top, bottom }]) =>
+						one !== button && x >= left && x <= right && y >= top && y <= bottom,
+				),
+			);
 		if (other) refused.current = { x, y, at };
 		else last.current = { button, at };
 		return other;

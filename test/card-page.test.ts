@@ -128,3 +128,54 @@ for (const [width, name, from] of [
 			}
 		},
 	);
+
+it(
+	"decides nothing by a press where Open the board was before the pane's divider was dragged",
+	{
+		skip: BROWSER_SKIP,
+		timeout: 40_000,
+	},
+	async () => {
+		const viewport = { width: 1900, height: 900, phone: false };
+		const page = await openPage({ plugins: [ROOT, TEST_MODEL_PROVIDER], as: owner, viewport }, context);
+		try {
+			const { browser } = page;
+			const card = await planned(page);
+			const mouse = (type: string, x: number, y: number, buttons = 0) =>
+				browser.call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+			const press = async (x: number, y: number) => {
+				for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(type, x, y);
+			};
+			const middle = (one: string) =>
+				browser.evaluate<{ x: number; y: number }>(
+					`(() => { const r = ${one}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + Math.min(300, r.height / 2) }; })()`,
+				);
+			const open =
+				'[...document.querySelectorAll("[data-swarm-card] button")].find((one) => one.textContent === "Open the board")';
+			await page.open(card.path);
+			await browser.wait(`${open} !== undefined`);
+			await wait(1000);
+			const first = await middle(open);
+			await press(first.x, first.y);
+			await browser.wait('document.querySelector("[data-swarm-board]") !== null');
+			await wait(1000);
+			const before = await middle(open);
+			const divider = await middle('document.querySelector("[data-pane-divider][data-direction=row]")');
+			await mouse("mouseMoved", divider.x, divider.y);
+			await mouse("mousePressed", divider.x, divider.y, 1);
+			for (let step = 1; step <= 8; step++) await mouse("mouseMoved", divider.x + 32 * step, divider.y, 1);
+			await mouse("mouseReleased", divider.x + 256, divider.y);
+			await wait(500);
+			const under = `document.elementFromPoint(${before.x}, ${before.y})?.closest("button")?.textContent`;
+			assert.equal(await browser.evaluate(under), "Approve and start");
+			await press(before.x, before.y);
+			await wait(1500);
+			assert.equal(await card.end(), "open");
+			await press(before.x, before.y);
+			await browser.wait(`${open} === undefined`);
+			assert.equal(await card.end(), "Approved");
+		} finally {
+			await page.close(context);
+		}
+	},
+);
