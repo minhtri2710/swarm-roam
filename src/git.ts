@@ -3,6 +3,7 @@
 import { resolve } from "node:path/posix";
 import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
+import { blanked } from "./secrets.ts";
 import type { Shell } from "./shell.ts";
 
 const GIT_TIMEOUT_S = 120;
@@ -321,7 +322,9 @@ export class Repo {
 			}
 			for (const command of commands) {
 				const ran = await shell(command, `${path}/${this.prefix}`, stage ? `${path}/.git/swarm-began` : undefined);
-				const failed = { command, exitCode: ran.code, output: ran.output.trim().slice(-OUTPUT_TAIL) };
+				// Before the cut, which could take away what a secret is known by.
+				const output = blanked(ran.output.trim()).slice(-OUTPUT_TAIL);
+				const failed = { command: blanked(command), exitCode: ran.code, output };
 				if (ran.code !== 0) return failed;
 				const changed = await this.git(
 					path,

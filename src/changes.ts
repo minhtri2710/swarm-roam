@@ -13,6 +13,7 @@ import {
 	type Target,
 	type Workflow,
 } from "../contract.ts";
+import { blanked } from "./secrets.ts";
 
 /** `verifier`: whether the approved plan has it as one. */
 export type Caller = { readonly name: string; readonly conversation: ConversationKey; readonly verifier: boolean };
@@ -40,6 +41,10 @@ export function checkStages(stages: readonly Stage[]): void {
 		names.add(name);
 		if ((items === undefined) === (commands === undefined))
 			throw new Error(`Stage ${name} needs either items or commands`);
+		if (commands?.some((command) => blanked(command) !== command))
+			throw new Error(
+				`A command of stage ${name} seems to have a secret in it, which everyone who reads the workflow would see: use an environment variable`,
+			);
 		if (items !== undefined && new Set(items).size < items.length) throw new Error(`Stage ${name} has an item twice`);
 		if (commands === undefined && (heavy || minutes !== undefined))
 			throw new Error(`Stage ${name} runs no commands, so heavy and minutes say nothing`);

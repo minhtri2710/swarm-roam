@@ -199,6 +199,19 @@ it("checks a commit in a clean checkout, stops at the first failure, and leaves 
 	assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
 });
 
+it("records no known secret of a command or its output, also where the end that is kept cuts it", async () => {
+	const secret = `ghp_${"aZ09".repeat(10)}`;
+	const failed = (await repo.check(
+		"s1",
+		base,
+		[`printf ghp_; sleep 0.2; echo ${secret.slice(4)}; exit 1 # ${secret}`],
+		shell,
+	))!;
+	assert.deepEqual([failed.command.endsWith("# ***"), failed.output], [true, "***"]);
+	const cut = (await repo.check("s1", base, [`echo ${secret}; printf '%01980d' 0; exit 1`], shell))!;
+	assert.equal(cut.output.includes("aZ09"), false);
+});
+
 it("keeps worktrees with work in them and unmerged branches, and removes the rest", async () => {
 	const { path } = await member("ann");
 	writeFileSync(join(path, "new.txt"), "x");
