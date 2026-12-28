@@ -406,18 +406,19 @@ it("does not open the plan's form again by a second Enter on Cancel or Save plan
 });
 
 it("keeps what the keyboard is on clear of the fixed head", async () => {
-	const text = "a long line ".repeat(40).trim();
+	const text = "a long line ".repeat(120).trim();
 	const posts = Array.from({ length: 12 }, (): Act => ["note", { by: "ann", text }]);
 	const { page: at } = await opened([APPROVE, ...posts], "participant", { ...PLAN, goal: text });
-	for (const phone of [false, true]) {
-		await at.setViewport(phone ? { width: 390, height: 844, phone } : { width: 1280, height: 900, phone });
+	for (const width of [1280, 390, 320]) {
+		await at.setViewport({ width, height: 844, phone: width < 1280 });
+		await after(100);
 		const folds = [...document.querySelectorAll<HTMLElement>("[data-swarm-post] button[aria-expanded]")];
 		const head = document.querySelector("[data-swarm-board] > div")!;
 		folds.at(-1)!.focus();
 		for (const fold of folds.toReversed()) {
 			fold.focus();
 			const [top, under] = [fold.getBoundingClientRect().top, head.getBoundingClientRect().bottom];
-			assert.ok(top >= under, `${phone}: ${top} under ${under}`);
+			assert.ok(top >= under, `${width}: ${top} under ${under}`);
 		}
 	}
 });
@@ -516,6 +517,7 @@ it("opens a draft on Members and a running swarm on Board, until a person picks 
 	assert.equal(shown(), "Members");
 	await now(APPROVE);
 	await waitFor(() => assert.equal(shown(), "Board"));
+	await settled();
 	await at.user.click(at.screen.getByRole("tab", { name: "Graph" }));
 	assert.equal(shown(), "Graph");
 	await now(["stop", { conversations: [] }]);
@@ -578,7 +580,9 @@ it("has a low head: two lines of the goal, then the state and both buttons in on
 	const state = document.querySelector("[data-swarm-state]")!;
 	const board = document.querySelector<HTMLElement>("[data-swarm-board]")!;
 	const [stop, edit] = [await button(at, "Stop members"), await button(at, "Edit plan")];
-	for (const width of [320, 400, 800]) {
+	board.style.boxSizing = "border-box";
+	// 361: the narrowest with one row; Pi's side pane at 400 leaves the board 368.
+	for (const width of [320, 361, 400, 800]) {
 		board.style.width = `${width}px`;
 		await after(100);
 		assert.equal(box(stop).top, box(edit).top, `${width}`);
@@ -615,7 +619,7 @@ for (const width of [320, 800])
 	});
 
 it("folds a long post", async () => {
-	const text = "a long line ".repeat(40).trim();
+	const text = "a long line ".repeat(120).trim();
 	const { page: at } = await opened([APPROVE, ["note", { by: "ann", text }]]);
 	const button = await at.screen.findByRole("button", { name: "Show all" });
 	await at.user.click(button);
