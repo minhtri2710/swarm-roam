@@ -145,7 +145,11 @@ for (const how of ["mouse", "mouse on a phone", "Enter"] as const)
 	for (const gap of [0, 60, 120, 250, 350, 500, 700])
 		it(`approves once and does nothing else on a double press, ${how}, ${gap} ms apart`, async () => {
 			const { page: at, session, request } = await opened();
-			if (how === "mouse on a phone") await at.setViewport({ width: 390, height: 844, phone: true });
+			if (how === "mouse on a phone") {
+				await at.setViewport({ width: 390, height: 844, phone: true });
+				// Getting narrower moved "Not now" sideways, below the others.
+				await wait(1000);
+			}
 			const approve = await at.screen.findByRole("button", { name: "Approve and start" });
 			const moves = at.moves.length;
 			const here = approve.getBoundingClientRect().toJSON();
@@ -243,10 +247,7 @@ it("decides nothing by a press meant for the button that was there, whatever mov
 		root.style[how] = "";
 		await settled();
 	}
-	// The pointer was on Approve all along: a small move takes nothing from it.
 	await at.user.mouse.move(approve);
-	root.style.marginLeft = "10px";
-	await wait(150);
 	await press();
 	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 });
@@ -415,3 +416,76 @@ for (const width of [380, 1200])
 				document.querySelector<HTMLElement>("#root")!.style.transform = "";
 			}
 	});
+
+for (const slow of [false, true])
+	it(`takes no press for a moment after the card moved sideways, ${slow ? "slowly" : "at once"}`, async () => {
+		const { page: at, press, open, approve, request } = await onPhone();
+		await at.setViewport({ width: 1200, height: 800, phone: false });
+		const root = document.querySelector<HTMLElement>("#root")!;
+		const apart = open.getBoundingClientRect().left - approve.getBoundingClientRect().left;
+		for (const after of [350, 500, 700]) {
+			root.style.transform = "";
+			await settled();
+			await wait(1000);
+			await at.user.mouse.move(open);
+			for (let step = slow ? 1 : 12; step <= 12; step++) {
+				root.style.transform = `translateX(${(apart * step) / 12}px)`;
+				if (step < 12) await wait(100);
+			}
+			await wait(after);
+			await press();
+			await settled();
+			assert.deepEqual([approves(at), await endOf(request)], [0, "open"], `${after} ms after`);
+		}
+		await wait(1000);
+		await press();
+		await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+	});
+
+for (const every of [300, 400, 600, 800])
+	it(`approves once the pause after a move sideways is over, pressed every ${every} ms`, async () => {
+		const { page: at, press, open, approve, request } = await onPhone();
+		await at.setViewport({ width: 1200, height: 800, phone: false });
+		await settled();
+		await wait(1000);
+		const apart = open.getBoundingClientRect().left - approve.getBoundingClientRect().left;
+		document.querySelector<HTMLElement>("#root")!.style.transform = `translateX(${apart}px)`;
+		const start = performance.now();
+		await at.user.mouse.move(approve);
+		let then = 640;
+		for (; then < 3000 && approves(at) === 0; then += every) {
+			await wait(start + then - performance.now());
+			await press();
+			await wait(60);
+		}
+		// The move is noted up to 100 ms late.
+		assert.equal(then - every, 640 + every);
+		await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+	});
+
+it("approves by Enter right after the card moved sideways", async () => {
+	const { page: at, approve, request } = await onPhone();
+	await wait(1000);
+	approve.focus();
+	document.querySelector<HTMLElement>("#root")!.style.transform = "translateX(40px)";
+	await wait(150);
+	await at.user.keyboard("{Enter}");
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+});
+
+it("looks back as long after presses as without them", async () => {
+	const { page: at, press, approve, notNow, request } = await onPhone();
+	await wait(1000);
+	const [from, to] = [notNow.getBoundingClientRect(), approve.getBoundingClientRect()];
+	assert.ok(from.top - to.top > 20, "Not now is below Approve");
+	document.querySelector<HTMLElement>("#root")!.style.transform = `translateY(${to.top - from.top}px)`;
+	const start = performance.now();
+	const y = to.top + to.height / 2;
+	// Each too far from the one before to be its second.
+	for (let n = 0; performance.now() - start < 230; n++) {
+		await at.user.mouse.move({ x: n % 2 ? from.left + 6 : from.right - 6, y });
+		await press();
+	}
+	await settled();
+	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
+});

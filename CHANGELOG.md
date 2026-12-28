@@ -4,6 +4,8 @@
 
 - A plan that waits for you also comes as a card in the conversation and the Inbox, with **Approve and start**, **Not
   now** and **Open the board**. It approves only the plan it shows, and closes once that is approved or replaced.
+- After the plan's card moved sideways, as by dragging the divider beside the chat, its buttons take no press for 0.8
+  seconds: one meant for **Open the board** approved the plan.
 - The board shows the tasks that are not done without a press: blocked, then in progress, then open. The done ones are
   folded below them. The newest post comes first.
 - Once a plan is approved, the board's head is lower: two lines of the goal, then who works now ("3 of 8 working") with
