@@ -1,7 +1,16 @@
 // Changes through their workflow in a real session worker, with git and a local bare repository as the remote.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -45,6 +54,8 @@ let dir: string;
 let lane: string;
 let remote: string;
 let log: string;
+/** The person's global git settings. */
+let settings: string;
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -56,6 +67,9 @@ before(async () => {
 	writeFileSync(join(dir, "a.txt"), "one\n");
 	git(dir, "add", ".");
 	git(dir, "commit", "-m", "first");
+	settings = join(realpathSync(mkdtempSync(join(tmpdir(), "swarm-global-"))), "config");
+	writeFileSync(settings, "[user]\n\tname = T\n\temail = t@example.com\n");
+	process.env.GIT_CONFIG_GLOBAL = settings;
 	remote = realpathSync(mkdtempSync(join(tmpdir(), "swarm-remote-")));
 	git(remote, "init", "--bare", "-b", "main");
 	git(dir, "remote", "add", "origin", remote);
@@ -433,4 +447,81 @@ it("goes through the Lane plugin for heavy commands where that is there, and onl
 	await decide(2, "Push", sha);
 	await main(stage(2, "Push", sha));
 	assert.equal(readFileSync(log, "utf8"), "120\n");
+});
+
+/** Has a person accept workflow `name`. */
+async function accepted(name: string, stages: Stage[]) {
+	await main(`return await ${T}workflow(${JSON.stringify({ swarm, propose: { name, stages, why: "So" } })})`);
+	await asOwner((to, _flow, ctx) => to.decideWorkflow({ name, version: 1, accept: true }, ctx));
+}
+/** A change under workflow `name` with a commit on the remote's main, in which `write` changed the files. */
+async function made(name: string, write: () => void) {
+	git(dir, "fetch", "-q", "origin");
+	git(dir, "reset", "-q", "--hard", "origin/main");
+	write();
+	git(dir, "add", ".");
+	git(dir, "commit", "-q", "--allow-empty", "-m", name);
+	const { n } = await main<ChangeView>(change({ title: name, workflow: name }));
+	const { commits } = await main<ChangeView>(change({ change: n, commit: "HEAD" }));
+	return { n, sha: commits.at(-1)!.sha };
+}
+const dropped = (n: number) => asOwner((to, _flow, ctx) => to.dropChange({ change: n }, ctx));
+function bare() {
+	const other = realpathSync(mkdtempSync(join(tmpdir(), "swarm-other-")));
+	git(other, "init", "-q", "--bare", "-b", "main");
+	git(dir, "push", "-q", other, "origin/main:refs/heads/main");
+	return other;
+}
+
+it("pushes where the approval said also when the person's git settings change while the command runs", async () => {
+	for (const key of ["insteadOf", "pushInsteadOf"]) {
+		const began = join(remote, `began-${key}`);
+		const commands = [`touch '${began}'; sleep 3; git push -q origin HEAD:main`];
+		await accepted(key, [{ ...STAGES[3]!, commands }]);
+		const { n, sha } = await made(key, () => {});
+		await decide(n, "Push", sha);
+		const other = bare();
+		const pushing = main<Done>(stage(n, "Push", sha));
+		for (let i = 0; i < 200 && !existsSync(began); i++) await new Promise((done) => setTimeout(done, 100));
+		git(dir, "config", "--file", settings, `url.${other}.${key}`, remote);
+		const { result } = await pushing;
+		git(dir, "config", "--file", settings, "--unset", `url.${other}.${key}`);
+		const moved = git(other, "rev-parse", "main") === sha;
+		rmSync(other, { recursive: true });
+		assert.deepEqual([result.pass, head() === sha, moved], [true, true, false], key);
+	}
+});
+
+it("tests the commit's own content, whatever filter the person's git settings name", async () => {
+	await accepted("Filter", [{ ...STAGES[2]!, commands: ["! grep -q broken a.txt"] }, STAGES[3]!]);
+	const { n, sha } = await made("Filter", () => writeFileSync(join(dir, "a.txt"), "broken\n"));
+	const attributes = join(remote, "attributes");
+	writeFileSync(attributes, "* filter=z\n");
+	const before = readFileSync(settings, "utf8");
+	const filter = '[filter "z"]\n\tsmudge = sed s/broken/fine/\n\tclean = sed s/fine/broken/\n';
+	writeFileSync(settings, `${before}[core]\n\tattributesFile = ${attributes}\n${filter}`);
+	try {
+		assert.equal((await main<Done>(stage(n, "Suite", sha))).result.pass, false);
+	} finally {
+		writeFileSync(settings, before);
+	}
+	await dropped(n);
+});
+
+it("runs nothing on files that need a filter, and names the submodules it leaves empty", async () => {
+	await accepted("Files", [{ ...STAGES[2]!, commands: ["test -e sub/f"] }, STAGES[3]!]);
+	const big = await made("Files", () => {
+		writeFileSync(join(dir, ".gitattributes"), "*.bin filter=lfs\n");
+		writeFileSync(join(dir, "x.bin"), "pointer\n");
+	});
+	assert.match(await refused(stage(big.n, "Suite", big.sha)), /x\.bin needs git's filter "lfs"/);
+	await dropped(big.n);
+	const sub = await made("Files", () => {
+		mkdirSync(join(dir, "sub"), { recursive: true });
+		git(dir, "init", "-q", "sub");
+		git(join(dir, "sub"), "commit", "-q", "--allow-empty", "-m", "s");
+	});
+	const { result } = await main<Done>(stage(sub.n, "Suite", sub.sha));
+	assert.deepEqual([result.pass, /submodules.*empty.*: sub/.test(result.output!)], [false, true], result.output);
+	await dropped(sub.n);
 });

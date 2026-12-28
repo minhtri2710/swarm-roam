@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roa
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import type { Push } from "../contract.ts";
 import { blanked } from "./secrets.ts";
-import type { Shell } from "./shell.ts";
+import { onlyWith, type Shell, settingsOf } from "./shell.ts";
 
 const GIT_TIMEOUT_S = 120;
 const COPY_TIMEOUT_S = 600;
@@ -80,6 +80,25 @@ function readable(address: string): string {
 /** Tells `address` from any other, with its sign-in, which can't be read from it. Slow, against guessing a password. */
 const idOf = (address: string, sha: string) => scryptSync(address, sha, 16).toString("hex");
 
+/** The person's settings a stage's git gets: to sign in, to reach a remote, and who they are. */
+const NEEDED =
+	/^(?:credential|url|http|ssh|user|author|committer|protocol|safe)\.|^core\.(?:sshcommand|askpass|gitproxy)$/i;
+
+/** One setting as git reads it from a file. Without a value it is a switch that is on. */
+function setting(key: string, value: string | undefined): string {
+	const [first, last] = [key.indexOf("."), key.lastIndexOf(".")];
+	const escaped = (text: string) => text.replace(/[\\"]/g, "\\$&");
+	const section = `${key.slice(0, first)}${first === last ? "" : ` "${escaped(key.slice(first + 1, last))}"`}`;
+	const text = value === undefined ? "" : ` = "${escaped(value).replaceAll("\n", "\\n")}"`;
+	return `[${section}]\n\t${key.slice(last + 1)}${text}\n`;
+}
+
+/** Prints the first file here that isn't what the index has, byte for byte. */
+const OTHER_CONTENT = `files=$(git rev-parse --git-dir)/swarm-files
+git ls-files -s | grep '^100' > "$files" || exit 0
+cut -f2- "$files" | git hash-object --no-filters --stdin-paths | paste -d' ' - "$files" |
+	awk '$1 != $3 { sub(/^[^\\t]*\\t/, ""); print; exit }'`;
+
 /** A git repository as an agent in `cwd` sees it. */
 export class Repo {
 	private readonly env: ExecutionEnv;
@@ -149,15 +168,49 @@ export class Repo {
 		return code === 0 ? stdout.trim() : undefined;
 	}
 
+	/** Runs `script`, or git with `args`, with `settings` as the only ones of the person. `raw`: attributes change no file. */
+	private async frozen(
+		dir: string,
+		settings: string,
+		args: readonly string[],
+		{ script = 'exec git "$@"', raw = false, timeout = GIT_TIMEOUT_S } = {},
+	): Promise<string> {
+		// The empty tree, which git knows by itself: attributes are read from there.
+		const none = raw ? 'export GIT_ATTR_SOURCE="$(git hash-object -t tree /dev/null)"\n' : "";
+		const command = ["/bin/sh", "-c", `${onlyWith(settings)}${none}${script}`, "git", ...args];
+		const { code, stdout, all } = await run(this.env, command, dir, timeout, this.context);
+		if (code !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${blanked(all.trim()).slice(-OUTPUT_TAIL)}`);
+		return stdout.trim();
+	}
+
+	/** The person's settings that hold in this repository and a stage needs, as they are now. */
+	private async settings(): Promise<string> {
+		const { code, stdout } = await this.ran(this.main, ["config", "--null", "--list", "--show-scope"]);
+		// Not what git said: it may have a secret in it.
+		if (code !== 0) throw new Error("Your git settings can't be read: git config --list fails");
+		const fields = stdout.split("\0");
+		let text = "";
+		for (let i = 0; i + 1 < fields.length; i += 2) {
+			const [scope, one] = [fields[i]!, fields[i + 1]!];
+			const end = one.indexOf("\n");
+			const key = end === -1 ? one : one.slice(0, end);
+			if (scope === "local" || scope === "worktree" || !NEEDED.test(key)) continue;
+			text += setting(key, end === -1 ? undefined : one.slice(end + 1));
+		}
+		return text;
+	}
+
 	/** Where a push to origin from `dir` goes, as git resolves it. */
-	private async addresses(dir: string): Promise<string[]> {
-		const all = await this.git(dir, "remote", "get-url", "--push", "--all", "origin");
+	private async addresses(dir: string, settings?: string): Promise<string[]> {
+		const args = ["remote", "get-url", "--push", "--all", "origin"];
+		const all = await (settings === undefined ? this.git(dir, ...args) : this.frozen(dir, settings, args));
 		return all.split("\n").map((one) => (/^[^/]*:/.test(one) ? one : resolve(this.main, one)));
 	}
 
-	/** Where a push of commit `sha` to origin from `dir` goes. */
-	async pushes(sha: string, dir = this.main): Promise<Push[]> {
-		return (await this.addresses(dir)).map((one) => ({ address: readable(one), id: idOf(one, sha) }));
+	/** Where a push of commit `sha` to origin goes. `gitDir`: from that stage's repository, with its settings. */
+	async pushes(sha: string, gitDir?: string): Promise<Push[]> {
+		const all = gitDir === undefined ? this.addresses(this.main) : this.addresses(gitDir, settingsOf(gitDir));
+		return (await all).map((one) => ({ address: readable(one), id: idOf(one, sha) }));
 	}
 
 	/** Which of `others` commit `sha` is built on. One this repository doesn't have is none of them. */
@@ -168,6 +221,14 @@ export class Repo {
 			if ((await this.ran(this.main, args)).code === 0) found.push(other);
 		}
 		return found;
+	}
+
+	/** The folders of submodules in commit `sha`, which are empty in a stage. */
+	async submodules(sha: string): Promise<string[]> {
+		const all = await this.git(this.main, "--no-replace-objects", "ls-tree", "-r", "-z", sha);
+		return all
+			.split("\0")
+			.flatMap((line) => (line.startsWith("160000 ") ? [line.slice(line.indexOf("\t") + 1)] : []));
 	}
 
 	/** How many lines `sha` adds and removes since it left the remote's main branch, as last fetched. */
@@ -335,6 +396,9 @@ export class Repo {
 	async check(swarm: string, sha: string, commands: readonly string[], shell: Shell, stage = false) {
 		const name = `${stage ? STAGE : "_check-"}${uuidv7()}`;
 		const path = `${await this.folder(swarm)}/${name}`;
+		const gitDir = `${path}/.git`;
+		const git = (...args: string[]) =>
+			stage ? this.frozen(path, settingsOf(gitDir), args, { raw: true }) : this.git(path, ...args);
 		checking.add(name);
 		try {
 			if (stage) await this.clean(path, sha);
@@ -347,16 +411,15 @@ export class Repo {
 				if (code !== 0) throw new Error(`Couldn't copy node_modules: ${all.slice(-OUTPUT_TAIL)}`);
 			}
 			for (const command of commands) {
-				const ran = await shell(command, `${path}/${this.prefix}`, stage ? `${path}/.git/swarm-began` : undefined);
+				const ran = await shell(command, `${path}/${this.prefix}`, stage ? gitDir : undefined);
 				// Before the cut, which could take away what a secret is known by.
 				const output = blanked(ran.output.trim()).slice(-OUTPUT_TAIL);
 				const failed = { command: blanked(command), exitCode: ran.code, output };
 				if (ran.code !== 0) return failed;
-				const changed = await this.git(
-					path,
+				const changed = await git(
 					...["status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude,glob)**/node_modules/**"],
 				);
-				if (changed !== "" || (await this.git(path, "rev-parse", "HEAD")) !== sha)
+				if (changed !== "" || (await git("rev-parse", "HEAD")) !== sha)
 					return { ...failed, output: `The command changed the checkout, which a check must not:\n${changed}` };
 			}
 			return undefined;
@@ -368,39 +431,38 @@ export class Repo {
 
 	/**
 	 * Makes a repository at `path` with commit `sha` checked out and nothing else of this one: git checks each object it
-	 * takes over, and the hooks, settings and replacements here don't reach it. Its origin is where a push goes now.
+	 * takes over, and the hooks, settings and replacements here don't reach it. Its origin is where a push goes now, and of
+	 * the person's settings it has a copy, taken first: what changes in them later changes nothing here.
 	 */
 	private async clean(path: string, sha: string): Promise<void> {
-		const addresses = await this.addresses(this.main);
 		const format = sha.length === 64 ? "sha256" : "sha1";
-		await this.git(
-			this.main,
-			"-c",
-			"core.hooksPath=/dev/null",
-			"init",
-			"-q",
-			"--template=",
-			`--object-format=${format}`,
-			path,
-		);
-		await this.git(path, "config", "core.hooksPath", "/dev/null");
-		await this.git(path, "remote", "add", "origin", addresses[0]!);
-		for (const address of addresses) await this.git(path, "config", "--add", "remote.origin.pushurl", address);
-		const fetch = [
-			"git",
-			"-c",
-			"protocol.version=2",
-			"fetch",
-			"-q",
-			"--no-tags",
-			"--no-auto-maintenance",
-			"--update-shallow",
-			this.main,
-			sha,
-		];
-		const { code, all } = await run(this.env, fetch, path, COPY_TIMEOUT_S, this.context);
-		if (code !== 0) throw new Error(`Couldn't take over commit ${sha}: ${all.trim().slice(-OUTPUT_TAIL)}`);
-		await this.git(path, "checkout", "-q", "--detach", sha);
+		const settings = settingsOf(`${path}/.git`);
+		const git = (...args: string[]) => this.frozen(path, settings, args);
+		await this.frozen(this.main, "/dev/null", ["init", "-q", "--template=", `--object-format=${format}`, path]);
+		// Empty first: a setting can be a password, which nobody else on the machine may read.
+		for (const text of ["", await this.settings()]) {
+			const wrote = await this.env.writeFile(settings, text, this.context);
+			if (!wrote.ok) throw wrote.error;
+			await run(this.env, ["chmod", "600", settings], path, GIT_TIMEOUT_S, this.context);
+		}
+		const addresses = await this.addresses(this.main, settings);
+		await git("config", "core.hooksPath", "/dev/null");
+		await git("remote", "add", "origin", addresses[0]!);
+		for (const address of addresses) await git("config", "--add", "remote.origin.pushurl", address);
+		const fetch = ["fetch", "-q", "--no-tags", "--no-auto-maintenance", "--update-shallow", this.main, sha];
+		await this.frozen(path, settings, ["-c", "protocol.version=2", ...fetch], { timeout: COPY_TIMEOUT_S });
+		await this.frozen(path, settings, ["checkout", "-q", "--detach", sha], { raw: true });
+		const attributes = 'git ls-files -z | git check-attr --stdin -z "$@"';
+		const filters = (await this.frozen(path, settings, ["filter"], { script: attributes })).split("\0");
+		for (let i = 0; i + 2 < filters.length; i += 3) {
+			const [file, , filter] = filters.slice(i, i + 3);
+			if (filter !== "unspecified" && filter !== "unset")
+				throw new Error(
+					`Nothing ran: ${file} needs git's filter "${filter}" (.gitattributes), as files of Git LFS do, and a stage has files only as the commit holds them`,
+				);
+		}
+		const other = await this.frozen(path, settings, [], { script: OTHER_CONTENT });
+		if (other !== "") throw new Error(`Nothing ran: git checked ${other} out with other content than the commit has`);
 	}
 
 	private async removeClean(path: string): Promise<void> {

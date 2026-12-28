@@ -66,7 +66,18 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   that way round stays open.
 - Commands run in a repository made for that one stage, each with the stage's time limit. It has the commit with its
   history, a copy of `node_modules`, and as `origin` the address a push goes to. The hooks, settings, other branches and
-  replaced objects of your repository are not in it. Your own git settings hold, for signing in.
+  replaced objects of your repository are not in it.
+- Of your own git settings a stage gets a copy, taken before the push address is compared with the one you approved, and
+  only of those for signing in, reaching the remote and your name (`credential`, `url`, `http`, `ssh`, `user` and the
+  like). Changing yours while a command runs changes nothing. The copy lies in the stage's repository, readable only by
+  you, and goes with it. A sign-in that only the repository's own settings name is not in it.
+- Files are there exactly as the commit holds them, so line endings set by `eol=crlf` are not applied. A commit with files
+  that need a git filter, as Git LFS does, runs no commands and says so. Folders of submodules are empty, which the result
+  says.
+- An address that can't be shown as what it is, for example with a `?` before the `@`, is refused. The same address with
+  another sign-in needs a new commit and a new approval.
+- This is no sandbox. An agent runs as you and can write any file, the stage's copy too, and another plugin's code in the
+  session can report a result or a checklist under a member's name. Neither can approve a stage.
 - What a command leaves running in the background ends with it. Only a process that made a session of its own (`setsid`)
   can live on.
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
@@ -75,8 +86,7 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - What is kept of a command and its output, in stages and in checks, has secrets of well-known shapes blanked (tokens,
   keys, passwords in addresses). Others get through, and everyone who may read the swarm sees them. The agent's own
   conversation shows the output as its `bash` tool gives it.
-- Git runs no hooks in a stage. What a hook checked before a push has to be a stage of its own, and files of Git LFS need
-  their own `git lfs push` among the commands.
+- Git runs no hooks in a stage. What a hook checked before a push has to be a stage of its own.
 - Heavy ones run one at a time on this Pi: through the Lane
   plugin where the agent has its tool, otherwise by Swarm, which knows only its own heavy commands.
 - What you approved is what Swarm runs. But a checklist is the agent's word, and an agent with `bash` can push without the plugin: only credentials it doesn't

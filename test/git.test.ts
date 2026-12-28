@@ -17,7 +17,7 @@ import { after, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import { Repo } from "../src/git.ts";
-import type { Shell } from "../src/shell.ts";
+import { agentShell, type Shell } from "../src/shell.ts";
 
 const dirs: string[] = [];
 let dir: string;
@@ -388,8 +388,8 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 			"s1",
 			sha,
 			commands,
-			async (command, at) => {
-				seen.push(...(await repo.pushes(sha, at)).map(({ address }) => address));
+			async (command, at, gitDir) => {
+				seen.push(...(await repo.pushes(sha, gitDir)).map(({ address }) => address));
 				// What changes in the agent's repository now is too late.
 				git(dir, "config", `url.${other}.pushInsteadOf`, remote);
 				return shell(command, at);
@@ -417,4 +417,52 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 	mkdirSync(join(folder, "_stage-left/.git"), { recursive: true });
 	await repo.dropChecks("s1");
 	assert.deepEqual(readdirSync(folder), []);
+});
+
+it("gives a stage a copy of the settings it signs in with, and no others", async () => {
+	const inside = join(dir, "inc");
+	const odd = 'a "b" \\ c # d ; e';
+	const global = join(dir, "global");
+	const helper = '!f() { echo username=ann; echo \\"password=x y#z\\"; }; f';
+	writeFileSync(inside, "[user]\n\tname = Work\n");
+	writeFileSync(
+		global,
+		`[credential]\n\thelper =\n[credential "https://h.example"]\n\thelper = "${helper}"\n[alias]\n\tx = status\n[http]\n\tsslVerify\n[includeIf "gitdir:${dir}/"]\n\tpath = ${inside}\n`,
+	);
+	git(dir, "config", "--file", global, "http.https://H.example/A b.proxy", odd);
+	const sha = commit(dir, "b.txt", "two\n");
+	git(dir, "remote", "add", "origin", "https://h.example/a.git");
+	git(dir, "config", "--unset", "user.name");
+	const outputs: string[] = [];
+	const api = {
+		executeTool: async (_name: string, { command }: { command: string }) => {
+			const { status, stdout } = spawnSync("bash", ["-c", command], { cwd: dir, encoding: "utf8" });
+			outputs.push(stdout);
+			return { taskId: 1, isError: false, diagnostics: [], structuredOutput: { exitCode: status, output: stdout } };
+		},
+	} as unknown as Parameters<typeof agentShell>[0];
+	const before = process.env.GIT_CONFIG_GLOBAL;
+	process.env.GIT_CONFIG_GLOBAL = global;
+	try {
+		const failed = await repo.check(
+			"s1",
+			sha,
+			[
+				"printf 'protocol=https\\nhost=h.example\\n\\n' | git credential fill | grep '^password='",
+				"git config user.name; git config --type=bool http.sslVerify",
+				"git config 'http.https://H.example/A b.proxy'",
+				"! git config alias.x",
+				'ls -l "$GIT_CONFIG_GLOBAL" | cut -c1-10',
+			],
+			agentShell(api, context, { stage: true }),
+			true,
+		);
+		assert.deepEqual(
+			[failed, ...outputs],
+			[undefined, "password=x y#z\n", "Work\ntrue\n", `${odd}\n`, "", "-rw-------\n"],
+		);
+	} finally {
+		if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+		else process.env.GIT_CONFIG_GLOBAL = before;
+	}
 });

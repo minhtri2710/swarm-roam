@@ -35,7 +35,7 @@ import {
 	Workflow,
 } from "../contract.ts";
 import { Repo, shortId } from "./git.ts";
-import { agentShell, LANE } from "./shell.ts";
+import { agentShell, LANE, markOf } from "./shell.ts";
 
 const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
 
@@ -274,18 +274,25 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								shortId(swarm),
 								commit,
 								commands,
-								async (command, at, began) => {
-									const target = { folder, pushes: await repo.pushes(commit, at), commands };
+								async (command, at, gitDir) => {
+									const target = { folder, pushes: await repo.pushes(commit, gitDir), commands };
 									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
-									return shell(command, at, began).catch(async (error) => {
-										await ended(api, swarm, run, began!, context);
+									return shell(command, at, gitDir).catch(async (error) => {
+										await ended(api, swarm, run, markOf(gitDir!), context);
 										throw error;
 									});
 								},
 								true,
 							);
 							const passed = { command: commands.join("\n"), exitCode: 0, output: "" };
-							const result = { pass: failed === undefined, ...(failed ?? passed) };
+							const ran = failed ?? passed;
+							const empty = await repo.submodules(commit);
+							const said =
+								empty.length === 0
+									? []
+									: [`A stage has no submodules, their folders are empty: ${empty.slice(0, 5).join(", ")}`];
+							const output = [...said, ran.output].filter(Boolean).join("\n");
+							const result = { pass: failed === undefined, ...ran, output };
 							// They ran, so it is recorded, also when the swarm was stopped at that moment.
 							await work(swarm, context, (to, ctx) => to.ran({ run, result }, ctx));
 						},

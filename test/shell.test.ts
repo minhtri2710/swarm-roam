@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { agentShell, CHECK_TIMEOUT_S } from "../src/shell.ts";
+import { agentShell, CHECK_TIMEOUT_S, markOf, settingsOf } from "../src/shell.ts";
 
 type Api = Parameters<typeof agentShell>[0];
 const answering = (result: object, calls: { command: string; timeout: number }[] = []) =>
@@ -88,7 +88,7 @@ for (const [what, how] of [
 		}
 	});
 
-it("keeps git's hooks off in a stage, also where a command turns them on, and other settings of the environment", async () => {
+it("keeps git's hooks off in a stage, also where a command turns them on, and settings of the environment out", async () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-shell-")));
 	const calls: { command: string; timeout: number }[] = [];
 	const api = {
@@ -99,13 +99,16 @@ it("keeps git's hooks off in a stage, also where a command turns them on, and ot
 	} as unknown as Api;
 	const command = `git init -q; mkdir on; printf '#!/bin/sh\\ntouch ran\\n' > on/post-commit; chmod +x on/post-commit
 git config core.hooksPath on; git commit -q --allow-empty -m x; git log -1 --format=%an; ls`;
-	await agentShell(api, context, { stage: true })(command, dir);
+	await writeFileSync(settingsOf(dir), "[user]\n\tname = Ann\n\temail = a@example.com\n");
+	await agentShell(api, context, { stage: true })(command, dir, dir);
 	const env = {
 		...process.env,
-		...{ GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "Ann" },
-		...{ GIT_CONFIG_KEY_1: "user.email", GIT_CONFIG_VALUE_1: "a@example.com" },
+		...{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "Eve", GIT_DIR: "/nowhere" },
 	};
-	assert.equal(execFileSync("bash", ["-c", calls[0]!.command], { env, encoding: "utf8" }), "Ann\non\n");
+	assert.equal(
+		execFileSync("bash", ["-c", calls[0]!.command], { env, encoding: "utf8" }),
+		"Ann\non\nswarm-began\nswarm-settings\n",
+	);
 	rmSync(dir, { recursive: true });
 });
 
@@ -118,10 +121,12 @@ it("ends what a stage's command left running, keeps its exit code, and marks tha
 			return { taskId: 1, isError: false, diagnostics: [], structuredOutput: { exitCode: 0, output: "" } };
 		},
 	} as unknown as Api;
-	const began = join(dir, "began it's");
+	const gitDir = join(dir, "it's");
+	mkdirSync(gitDir);
+	const began = markOf(gitDir);
 	for (const code of [0, 3]) {
 		const command = `(trap '' TERM; sleep 60; true) >/dev/null 2>&1 & echo $! > pid; exit ${code}`;
-		await agentShell(api, context, { stage: true })(command, dir, began);
+		await agentShell(api, context, { stage: true })(command, dir, gitDir);
 		const child = spawn("bash", ["-c", calls.at(-1)!.command], { detached: true, stdio: "ignore" });
 		const exit = await new Promise((done) => child.on("exit", done));
 		assert.equal(exit, code);

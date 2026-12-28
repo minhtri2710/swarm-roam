@@ -8,12 +8,18 @@ export const CHECK_TIMEOUT_S = 600;
 /** The Lane plugin's tool, which runs a command with bash once no other heavy one runs on the machine. */
 export const LANE = "beowulf__lane__tools__run";
 
-/** Runs a command in a folder. `code` is null when it ran out of time. `began`: a file made right before it starts. */
+/**
+ * Runs a command in a folder. `code` is null when it ran out of time. `gitDir`: of the stage's own repository, which has
+ * its settings and gets a mark right before the command starts.
+ */
 export type Shell = (
 	command: string,
 	folder: string,
-	began?: string,
+	gitDir?: string,
 ) => Promise<{ code: number | null; output: string }>;
+
+export const markOf = (gitDir: string) => `${gitDir}/swarm-began`;
+export const settingsOf = (gitDir: string) => `${gitDir}/swarm-settings`;
 
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
@@ -25,10 +31,21 @@ const WATCHER =
 	'(kill -0 "$PPID" && (while kill -0 "$PPID" && kill -0 "$$"; do sleep 1; done; kill -0 "$PPID" || ' +
 	'kill -9 -- "-$$") &) </dev/null >/dev/null 2>&1\n';
 
-/** Before a stage's command: git runs no hook, whatever the command or the person's own settings say, and replaces nothing. */
-const NO_HOOKS =
-	"n=$((GIT_CONFIG_COUNT)); export GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_COUNT=$((n + 1)) " +
-	'"GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"; unset n\n';
+/**
+ * Before git runs for a stage: of the person's settings it reads only `settings`, and no variable of the environment
+ * names others, or another repository. It runs no hook, whatever a command turns on, and replaces nothing.
+ */
+export const onlyWith = (settings: string) => `for n in $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p'); do
+	case $n in
+	GIT_SSH | GIT_SSH_COMMAND | GIT_SSH_VARIANT | GIT_ASKPASS | GIT_TERMINAL_PROMPT | GIT_SSL_* | GIT_AUTHOR_* | GIT_COMMITTER_*) ;;
+	*) unset "$n" ;;
+	esac
+done
+unset n
+export GIT_CONFIG_GLOBAL=${quoted(settings)} GIT_CONFIG_SYSTEM=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
+	GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \\
+	GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1=/dev/null
+`;
 
 /** After a stage's command, in a subshell of its own: ends what it left running in the group. Twice, for one just begun. */
 const ENDS = `
@@ -48,11 +65,12 @@ export const agentShell =
 		context: Context,
 		{ timeout = CHECK_TIMEOUT_S, heavy, stage = false }: How = {},
 	): Shell =>
-	async (command, folder, began) => {
+	async (command, folder, gitDir) => {
 		const watcher = heavy === "own" || (stage && heavy !== "lane") ? WATCHER : "";
-		const mark = began === undefined ? "" : `: > ${quoted(began)}\n`;
+		const mark = gitDir === undefined ? "" : `: > ${quoted(markOf(gitDir))}\n`;
+		const settings = onlyWith(gitDir === undefined ? "/dev/null" : settingsOf(gitDir));
 		const run = `cd ${quoted(folder)} || exit\n${command}`;
-		const args = { command: stage ? `${watcher}${NO_HOOKS}${mark}(\n${run}${ENDS}` : `${watcher}${run}`, timeout };
+		const args = { command: stage ? `${watcher}${settings}${mark}(\n${run}${ENDS}` : `${watcher}${run}`, timeout };
 		const { structuredOutput, diagnostics } = await api.executeTool(heavy === "lane" ? LANE : "bash", args, context);
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };
