@@ -905,6 +905,17 @@ it("asks before a stage that may have run runs again under another folder, sign-
 		await open("Three", "a1", { begins: true }),
 	];
 	assert.deepEqual(free, [false, false, false]);
+	for (const [address, held] of [
+		["git@example.com:repo", true],
+		["git@example.com:repo.git", true],
+		["ssh://git@example.com/repo.git/", true],
+		["ssh://git@example.com:22/repo/", true],
+		["https://Example.com/repo", true],
+		["git@example.com:repo2", false],
+		["git@example.org:repo", false],
+		["ssh://git@example.com/team/repo", false],
+	] as const)
+		assert.equal(await open("Two", "a1", { folder: "/clone", repo: "/clone", address }), held, address);
 	// It may push without saying so, so the same address counts as the same repository does.
 	assert.equal(await open("Four", "a1", { folder: "/repo/sub", address: other }), true);
 	assert.equal(await open("Four", "a1", { folder: "/clone", repo: "/clone" }), true);
@@ -967,4 +978,50 @@ it("lets a look at one branch pass no stage that pushes to another", async () =>
 	await main.found("there");
 	await main.decide("arrived");
 	assert.equal((await viewed(swarm, 2)).needs, undefined);
+});
+
+it("asks before a push of a commit that a script may have pushed already, until a person decides", async () => {
+	const swarm = await working("Script");
+	await oneStage(swarm, "Script", "Release", "./release.sh");
+	await oneStage(swarm, "Plain", "Ship", "git push");
+	const script = await opened(swarm, 2, "Script", "e1");
+	await script.begin("r2");
+	const plain = await opened(swarm, 3, "Plain", "e1");
+	assert.deepEqual(await plain.now(), ["approval", true]);
+	await assert.rejects(plain.begin("r3"), /may have run already/);
+	await plain.decide("approved");
+	await plain.begin("r3");
+	// Cut off itself, it asks once more; and the script still does, whatever was decided on the push.
+	assert.deepEqual(
+		[await plain.now(), await script.now()],
+		[
+			["approval", true],
+			["approval", true],
+		],
+	);
+	await plain.decide("approved");
+	await plain.begin("r4");
+	const result = { pass: false, command: "git push", exitCode: 1, output: "" };
+	await agents(swarm, (work, ctx) => work.ran({ run: "r4", result }, ctx));
+	assert.deepEqual(
+		[await plain.now(), await script.now()],
+		[
+			["stage", false],
+			["approval", true],
+		],
+	);
+	const newer = await opened(swarm, 4, "Plain", "e2");
+	assert.deepEqual(await newer.now(), ["stage", false]);
+});
+
+it("settles no push to another branch with a person's word on one", async () => {
+	const swarm = await working("Other branch");
+	await oneStage(swarm, "ToMain", "Push", "git push", "main");
+	await oneStage(swarm, "ToOther", "Send", "git push origin HEAD:other", "other");
+	const main = await opened(swarm, 2, "ToMain", "e1");
+	await main.begin("r2");
+	const other = await opened(swarm, 3, "ToOther", "e1");
+	await other.found("there");
+	await other.decide("arrived");
+	assert.deepEqual(await main.now(), ["approval", true]);
 });

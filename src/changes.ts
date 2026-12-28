@@ -165,26 +165,40 @@ const isPush = ({ commands, branch }: Pick<Stage, "commands" | "branch">) =>
 	branch !== undefined || commands?.some((command) => /\bpush\b/.test(command)) === true;
 /** A push address without who signs in. */
 const place = ({ address }: Push) => address.replace(/^([a-z][a-z\d+.-]*:\/\/)?[^/@]*@/i, "$1");
+/** Its host and path: alike for the forms one repository's address has, and now and then for two repositories. */
+function roughly(push: Push): string {
+	const address = place(push);
+	const [, host = "", path = address] =
+		/^[a-z][a-z\d+.-]*:\/\/([^/]*)(.*)$/i.exec(address) ?? /^([^/]+?):(.*)$/.exec(address) ?? [];
+	const bare = path.replace(/^\/+/, "").replace(/\/*(?:\.git)?\/*$/i, "");
+	return `${host.replace(/:\d+$/, "")}/${bare}`.toLowerCase();
+}
 
 /**
- * Whether `begun`, of whatever change, did what `stage` of `change` would do again with its newest commit: a push to the
- * same address, or in the same repository or with that address the same commands or a stage of that name.
+ * Whether `begun`, of whatever change, may have done what `stage` of `change` would do again with its newest commit: a push
+ * to the same address, or in the same repository or with that address the same commands, a stage of that name, or before a
+ * push any commands that don't say what they push. `surely`: only what is no guess, so that a person's word on this one
+ * settles that one too.
  */
 export function sameWork(
 	changes: readonly Change[],
 	change: Change,
 	stage: Stage,
 	{ change: n, stage: name, commit, target }: Flow["begun"][number],
+	surely = false,
 ): boolean {
 	const newest = change.commits.at(-1);
 	if (newest?.sha !== commit) return false;
 	if (n === change.n) return name === stage.name;
-	const places = target.pushes.map(place);
-	const sameAddress = newest.pushes.some((one) => places.includes(place(one)));
+	if (surely && target.branch !== stage.branch) return false;
+	const form = surely ? place : roughly;
+	const places = target.pushes.map(form);
+	const sameAddress = newest.pushes.some((one) => places.includes(form(one)));
 	if (isPush(target) && isPush(stage)) return sameAddress;
 	const repo = changes.find((one) => one.n === n)!.commits.find(({ sha }) => sha === commit)?.repo;
 	const sameCommands = JSON.stringify(target.commands) === JSON.stringify(stage.commands);
-	return (sameAddress || repo === newest.repo) && (name === stage.name || sameCommands);
+	const mayHavePushed = !surely && isPush(stage);
+	return (sameAddress || repo === newest.repo) && (name === stage.name || sameCommands || mayHavePushed);
 }
 
 /** `begun` without a look made for another change or stage: that one's branch says nothing about this one's. */
@@ -262,7 +276,8 @@ export function standing(
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
-	const found = lost.find((one) => sameWork(changes, change, stage, one));
+	// The last: an approval given before it is no answer to it.
+	const found = lost.findLast((one) => sameWork(changes, change, stage, one));
 	const cut = found && ownLook(found, change, stage);
 	const since = Math.max(stopped, cut?.n ?? 0);
 	const fixes = (one: Evidence) => one.kind === "result" && !one.pass && mustFix(stages, one.stage);

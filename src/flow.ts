@@ -370,9 +370,13 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 						throw invalid("args", (error as Error).message, { message: messages.message("changeMoved") });
 					}
 					const said = note === undefined || note.trim() === "" ? {} : { note };
-					const run = kind === "arrived" ? standingOf(next, one)?.cut?.run : undefined;
+					const now = standingOf(next, one)!;
+					const settled = (begun: Flow["begun"][number]) =>
+						kind === "arrived" &&
+						begun.run === now.cut?.run &&
+						sameWork(next.changes, one, now.stage, begun, true);
 					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, target, ...said });
-					next.begun = next.begun.filter((begun) => begun.run !== run);
+					next.begun = next.begun.filter((begun) => !settled(begun));
 					return decidedText(one, stage, commit, kind, said.note);
 				}, ctx);
 				return null;
@@ -485,7 +489,7 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					// Those left of runs that were cut off give no result any more.
 					const one = changeOf(next.changes, doing.change);
 					const same = (begun: Flow["begun"][number]) =>
-						begun.change === one.n || sameWork(next.changes, one, stage, begun);
+						begun.change === one.n || sameWork(next.changes, one, stage, begun, true);
 					next.begun = [
 						...next.begun.filter((begun) => !same(begun)),
 						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0, target },

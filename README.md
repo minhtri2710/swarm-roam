@@ -99,7 +99,9 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - When the agent's worker is killed, its command ends too. A stage whose commands began and gave no result says that it
   may have run, and only your approval lets it run again: Swarm never repeats a push by itself. That holds in another change too,
   whatever its folder, sign-in, workflow or stage's name: for a push of the same commit to the same address, and for the
-  same commands or stage in the same repository. Only a person drops such a change.
+  same commands or stage in the same repository. Commands that don't say `push`, as a release script, may have pushed
+  too, so they hold each later push of that commit from the same repository. An address counts as the same with or without
+  `.git` or a slash at its end and in its `ssh` or `https` form. Only a person drops such a change.
 - What is kept of a command and its output, in stages and in checks, has secrets of well-known shapes blanked (tokens,
   keys, passwords in addresses). Others get through, and everyone who may read the swarm sees them. The agent's own
   conversation shows the output as its `bash` tool gives it.
