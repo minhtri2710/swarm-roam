@@ -108,3 +108,26 @@ git config core.hooksPath on; git commit -q --allow-empty -m x; git log -1 --for
 	assert.equal(execFileSync("bash", ["-c", calls[0]!.command], { env, encoding: "utf8" }), "Ann\non\n");
 	rmSync(dir, { recursive: true });
 });
+
+it("ends what a stage's command left running, keeps its exit code, and marks that it began", async () => {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-shell-")));
+	const calls: { command: string; timeout: number }[] = [];
+	const api = {
+		executeTool: async (_name: string, args: { command: string; timeout: number }) => {
+			calls.push(args);
+			return { taskId: 1, isError: false, diagnostics: [], structuredOutput: { exitCode: 0, output: "" } };
+		},
+	} as unknown as Api;
+	const began = join(dir, "began it's");
+	for (const code of [0, 3]) {
+		const command = `(trap '' TERM; sleep 60; true) >/dev/null 2>&1 & echo $! > pid; exit ${code}`;
+		await agentShell(api, context, { stage: true })(command, dir, began);
+		const child = spawn("bash", ["-c", calls.at(-1)!.command], { detached: true, stdio: "ignore" });
+		const exit = await new Promise((done) => child.on("exit", done));
+		assert.equal(exit, code);
+		assert.throws(() => process.kill(Number(readFileSync(join(dir, "pid"), "utf8")), 0), /ESRCH/);
+		assert.equal(existsSync(began), true);
+		rmSync(began);
+	}
+	rmSync(dir, { recursive: true });
+});

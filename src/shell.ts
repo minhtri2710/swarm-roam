@@ -30,6 +30,15 @@ const NO_HOOKS =
 	"n=$((GIT_CONFIG_COUNT)); export GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_COUNT=$((n + 1)) " +
 	'"GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"; unset n\n';
 
+/** After a stage's command, in a subshell of its own: ends what it left running in the group. Twice, for one just begun. */
+const ENDS = `
+)
+code=$?
+for _ in 1 2; do
+	kill -9 $(ps -A -o pid= -o pgid= | awk -v g=$$ '$2 == g && $1 != g { print $1 }') 2>/dev/null
+done
+exit $code`;
+
 type How = { readonly timeout?: number; readonly heavy?: "own" | "lane" | undefined; readonly stage?: boolean };
 
 /** The agent's bash as a `Shell`; it throws where bash did not run the command, which says nothing about the commit. */
@@ -43,7 +52,7 @@ export const agentShell =
 		const watcher = heavy === "own" || (stage && heavy !== "lane") ? WATCHER : "";
 		const mark = began === undefined ? "" : `: > ${quoted(began)}\n`;
 		const run = `cd ${quoted(folder)} || exit\n${command}`;
-		const args = { command: `${watcher}${stage ? NO_HOOKS : ""}${mark}${run}`, timeout };
+		const args = { command: stage ? `${watcher}${NO_HOOKS}${mark}(\n${run}${ENDS}` : `${watcher}${run}`, timeout };
 		const { structuredOutput, diagnostics } = await api.executeTool(heavy === "lane" ? LANE : "bash", args, context);
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };
