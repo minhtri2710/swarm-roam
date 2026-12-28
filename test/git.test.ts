@@ -423,7 +423,8 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 	writeFileSync(join(away, ".git/swarm-settings"), "theirs");
 	symlinkSync(away, join(folder, "_stage-link"));
 	await repo.dropChecks("s1");
-	assert.deepEqual(readdirSync(folder), ["_stage-link"]);
+	// A stage's folder may be in use by another worker: the server clears those that are over.
+	assert.deepEqual(readdirSync(folder).sort(), ["_stage-left", "_stage-link"]);
 	assert.equal(readFileSync(join(away, ".git/swarm-settings"), "utf8"), "theirs");
 });
 

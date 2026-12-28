@@ -598,15 +598,12 @@ export class Repo {
 		}
 	}
 
-	/** Removes check worktrees, and repositories of stages, a restart left behind. */
+	/** Removes check worktrees a restart left behind. Repositories of stages are the server's to clear: `src/folders.ts`. */
 	async dropChecks(swarm: string): Promise<void> {
 		const listed = await this.env.listDir(await this.folder(swarm), this.context);
 		if (!listed.ok) throw listed.error;
-		for (const { name, path, kind } of listed.value) {
-			if (checking.has(name) || kind !== "directory") continue;
-			if (name.startsWith("_check-")) await this.drop(path);
-			else if (name.startsWith(STAGE)) await this.removeClean(path);
-		}
+		for (const { name, path } of listed.value)
+			if (name.startsWith("_check-") && !checking.has(name)) await this.drop(path);
 	}
 
 	/**
