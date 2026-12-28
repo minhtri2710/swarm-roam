@@ -60,8 +60,10 @@ before(async () => {
 	if (!known) return;
 	old = join(dir, "old");
 	mkdirSync(old);
-	const files = execFileSync("git", ["-C", ROOT, "archive", BEFORE_CHANGES], { maxBuffer: 2 ** 28 });
-	execFileSync("tar", ["-x", "-C", old], { input: files });
+	// Through a file: tar may stop reading before the end of a pipe, which then breaks.
+	const files = join(dir, "old.tar");
+	execFileSync("git", ["-C", ROOT, "archive", "-o", files, BEFORE_CHANGES]);
+	execFileSync("tar", ["-xf", files, "-C", old]);
 	symlinkSync(join(ROOT, "node_modules"), join(old, "node_modules"));
 	t = await testServer({ plugins: [old, TEST_MODEL_PROVIDER] }, context);
 	owner = await machineOwner(t, context);
