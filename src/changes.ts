@@ -48,10 +48,10 @@ export function oneLine(what: string, text: string): void {
 	if (!isOneLine(text)) throw new Error(`${what} must be one line, without control characters`);
 }
 
-/** Refuses a name with a character in it that nobody sees. */
+/** Refuses a name with something in it that nobody sees. */
 export function plainName(what: string, text: string): void {
 	const found = unseen(text);
-	if (found !== undefined) throw new Error(`${what} must be one line that shows all it has, but has ${found} in it`);
+	if (found !== undefined) throw new Error(`${what} must be one line that shows all it has, but has ${found}`);
 }
 
 /** Refuses stages that could never be passed, or that would leave out a rule without saying so. */

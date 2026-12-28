@@ -1339,6 +1339,9 @@ it("takes no invisible character in the name of a workflow, stage or change, say
 		["\u202e", /changes the direction of text \(U\+202E\)/],
 		["\u{e0041}", /invisible format character \(U\+E0041\)/],
 		["\n", /line break \(U\+000A\)/],
+		["\ufe0f", /variation selector \(U\+FE0F\)/],
+		["\u00a0", /space other than the usual one \(U\+00A0\)/],
+		["  ", /more than one space in a row/],
 	] as const) {
 		const text = `Rel${odd}ease`;
 		await assert.rejects(propose({ name: text }), says);

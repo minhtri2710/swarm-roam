@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Stage } from "../contract.ts";
-import { changedOnly, commandLines, compared, gapsIn, linesOf, plain } from "../src/lines.ts";
+import { changedOnly, commandLines, compared, gapsIn, linesOf, plain, unseen } from "../src/lines.ts";
 
 it("shows every line a new version adds, takes away or changes, where it is", () => {
 	const of = (lines: string) => [...lines].map((text) => ({ stage: "S", text }));
@@ -61,9 +61,34 @@ it("counts each tab and long gap in a command, and draws one in other words as a
 		"d",
 	]);
 	// Characters that show nothing don't break a gap in two.
-	for (const gap of ["  \u200b  \u200b", "\u00a0".repeat(6), "\u2800\u3164".repeat(3)]) {
+	for (const gap of ["  \u200b  \u200b", "   \ufe0f \u034f", "\u00a0".repeat(6), "\u2800\u3164".repeat(3)]) {
 		assert.deepEqual(gapsIn(`a${gap}b`), ["a", { gap: "blank", count: 6 }, "b"]);
 		assert.equal(plain(`a${gap}b`), "a b");
 	}
 	assert.equal(plain("Kiểm thử".normalize("NFD")), "Kiểm thử".normalize("NFD"));
+});
+
+it("finds in a name what would let two look the same", () => {
+	for (const [name, says] of [
+		["Push\ufe0f", "a variation selector (U+FE0F)"],
+		["Push\ufe00", "a variation selector (U+FE00)"],
+		["Push\u{e0100}", "a variation selector (U+E0100)"],
+		["Push\u180b", "an invisible character (U+180B)"],
+		["Push\u17b4", "an invisible character (U+17B4)"],
+		["Push\u034f", "an invisible character (U+034F)"],
+		["Push\u2800", "an invisible character (U+2800)"],
+		["Push\u00a0it", "a space other than the usual one (U+00A0)"],
+		["Push\u2003", "a space other than the usual one (U+2003)"],
+		["Push ", "a space at its start or end"],
+		[" Push", "a space at its start or end"],
+		["Push  it", "more than one space in a row"],
+	] as const)
+		assert.equal(unseen(name), says);
+	for (const name of ["Push it", "Kiểm thử".normalize("NFC"), "Kiểm thử".normalize("NFD"), "推送", "Push 🚀"])
+		assert.equal(unseen(name), undefined);
+	// What only changes a character before it stays as it is in other words.
+	assert.equal(
+		plain("A \u2764\ufe0f \u{1f3f3}\ufe0f\u200d\u{1f308}"),
+		"A \u2764\ufe0f \u{1f3f3}\ufe0f\u200d\u{1f308}",
+	);
 });
