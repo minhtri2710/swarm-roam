@@ -630,3 +630,22 @@ it("folds a long post", async () => {
 	await at.user.click(button);
 	assert.equal(at.screen.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded"), "true");
 });
+
+for (const width of [380, 800])
+	for (const gap of [100, 250, 400])
+		it(`only folds the goal by a double press on Show less, ${width} wide, ${gap} ms apart`, async () => {
+			// So long that Approve comes where Show less was.
+			const goal = Array.from({ length: 5 }, (_, n) => `line ${n} of the goal`).join("\n");
+			const { page: at } = await opened([], "participant", { ...PLAN, goal });
+			document.querySelector<HTMLElement>("[data-swarm-board]")!.style.width = `${width}px`;
+			await at.user.click(await button(at, "Show all"));
+			await settled();
+			const { x, y, width: wide, height } = spot(await button(at, "Show less"));
+			await twice(at, "Show less", gap);
+			const under = document.elementFromPoint(x + wide / 2, y + height / 2);
+			assert.equal(under?.closest("button")?.textContent, "Approve and start");
+			await settled();
+			assert.equal(calls(at, "approve").length, 0);
+			await at.user.click(await button(at, "Approve and start"));
+			await waitFor(() => assert.equal(calls(at, "approve").length, 1));
+		});
