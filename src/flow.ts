@@ -4,6 +4,7 @@ import {
 	BACKGROUND_CONTEXT,
 	type Ctx,
 	forbidden,
+	invalid,
 	isChordError,
 	type PiRoamPrincipal,
 	reportError,
@@ -226,17 +227,24 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					change: number;
 					stage: string;
 					commit: string;
+					seen: number;
 					decision: "approved" | "sentBack" | "goOn";
 					note?: string;
 				},
 				ctx: Call,
 			) => {
 				const by = await mayDecideHere(ctx);
-				const { change: n, stage, commit, decision: kind, note } = args;
+				const { change: n, stage, commit, seen, decision: kind, note } = args;
 				await telling((next) => {
 					unfinished();
 					const one = changeOf(next.changes, n);
-					mayDecide(one, standingOf(next, one), stage, commit, kind);
+					try {
+						mayDecide(one, standingOf(next, one), stage, commit, kind);
+						if ((evidenceOf(next, n).at(-1)?.n ?? 0) !== seen)
+							throw new Error(`There is newer evidence for change ${n} than was looked at`);
+					} catch (error) {
+						throw invalid("args", (error as Error).message, { message: messages.message("changeMoved") });
+					}
 					const said = note === undefined || note.trim() === "" ? {} : { note };
 					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, ...said });
 					return decidedText(one, stage, commit, kind, said.note);
@@ -282,7 +290,12 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				await change((next) => {
 					unfinished();
 					if (after !== undefined) put(next, waiting(next.changes, n, after));
-					if (folder !== undefined) put(next, { ...changeOf(next.changes, n), folder });
+					if (folder === undefined) return;
+					const one = changeOf(next.changes, n);
+					// An approval is of a commit in the repository the person saw.
+					if (one.commits.length > 0 && folder !== one.folder)
+						throw new Error(`Change ${n} stays where it is: its commits are from ${one.folder}`);
+					put(next, { ...one, folder });
 				}, ctx);
 				return null;
 			},

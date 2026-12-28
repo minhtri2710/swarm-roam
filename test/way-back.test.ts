@@ -165,6 +165,7 @@ const changes = () =>
 	flow(async (ref, ctx) =>
 		JSON.stringify(await until(withTicks(ref, "read")!.flow, () => true, within("the changes", ctx))),
 	);
+type Decides = { decideStage(args: object, ctx: Call): Promise<unknown> };
 type Work = NonNullable<ReturnType<typeof workOf>>;
 const workOf = (ref: Awaited<ReturnType<typeof newOf>>) => withTicks(ref, "work");
 const LINES = { sha: "a".repeat(40), lines: 1, by: "coordinator", conversation: "1" as never };
@@ -202,8 +203,19 @@ it("opens a swarm in the version before, in this one, and in both again", { skip
 		await work.openChange({ title: "One", folder: "/r", after: [] }, ctx);
 		await work.submit({ change: 1, ...LINES }, ctx);
 	});
+	// Asked straight, past what the types offer an agent.
+	for (const decision of ["approved", "sentBack", "goOn"] as const)
+		await link.root(async (ctx) => {
+			const ref = await ctx.get(SwarmKind.contract, { workspace: session, thing });
+			const asked = { change: 1, stage: "Push", commit: LINES.sha, seen: 0, decision };
+			const call = async () => (ref as unknown as Decides).decideStage(asked, ctx);
+			await assert.rejects(call, /forbidden|may not|not a function/i);
+		}, context);
 	await flow((ref, ctx) =>
-		withTicks(ref, "decide")!.decideStage({ change: 1, stage: "Push", commit: LINES.sha, decision: "approved" }, ctx),
+		withTicks(ref, "decide")!.decideStage(
+			{ change: 1, stage: "Push", commit: LINES.sha, seen: 0, decision: "approved" },
+			ctx,
+		),
 	);
 	await asOwner((ctx) => told("a person approved stage Push", ctx));
 	const [stored, now] = [await changes(), await state()];

@@ -154,7 +154,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 			name: "change",
 			description:
 				"One change, which goes through the workflow by itself. Without `change` it opens one (title; folder of its git " +
-				"repository when that isn't yours; after: the changes that must be done first). With it, it submits a commit, sets " +
+				"repository when that isn't yours, fixed by its first commit; after: the changes that must be done first). With it, it submits a commit, sets " +
 				"folder or after ([]: none), or with drop: true gives it up (coordinator only). A new commit begins at the first " +
 				"stage again. Answers the change: at is its stage, needs what that waits for.",
 			parameters: obj({

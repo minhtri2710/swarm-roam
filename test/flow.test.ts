@@ -121,6 +121,8 @@ async function pushing(name: string, sha = "a1a1a1a"): Promise<SwarmId> {
 	await answers(swarm, "Judge", "vera", "one change", sha);
 	return swarm;
 }
+/** The number of the last evidence of change 1, as the board shows it. */
+const lastSeen = async (swarm: SwarmId) => (await flowOf(swarm)).changes[0]!.evidence.at(-1)?.n ?? 0;
 const PUSH = (commit = "a1a1a1a") => ({ change: 1, stage: "Push", commit });
 
 it("lets only who may edit Swarm's settings accept a workflow, and tells the coordinator", async () => {
@@ -147,6 +149,7 @@ it("gives agents no way to approve a stage, drop as a person or accept a workflo
 	for (const member of ["approve", "decideStage", "dropChange", "decideWorkflow"])
 		assert.equal(granted.includes(member), false, member);
 	assert.ok(granted.includes("submit"));
+	assert.equal((await flowOf(swarm)).changes[0]!.needs, "approval");
 });
 
 it("keeps the version a change began with when a newer one is accepted", async () => {
@@ -175,18 +178,18 @@ it("approves the commit a person saw and no other, and tells the coordinator onc
 	const [bob, old] = [await k.person("Bob"), PUSH()];
 	readers.add(callerKey(bob));
 	await as(bob, swarm, (decide, ctx) =>
-		refused(decide.decideStage({ ...old, decision: "approved" }, ctx), "forbidden", "mayNotSend"),
+		refused(decide.decideStage({ ...old, seen: 0, decision: "approved" }, ctx), "forbidden", "mayNotSend"),
 	);
 	const doing = { ...old, caller: caller("coordinator") };
 	await agents(swarm, (work, ctx) => assert.rejects(work.ready(doing, ctx), /waits for a person's approval/));
 	await agents(swarm, (work, ctx) => assert.rejects(work.begin({ run: "r0", doing }, ctx), /waits for a person/));
 	await submit(swarm, "b2b2b2b");
 	await as(boss, swarm, (decide, ctx) =>
-		assert.rejects(decide.decideStage({ ...old, decision: "approved" }, ctx), /is at b2b2b2b now/),
+		assert.rejects(decide.decideStage({ ...old, seen: 0, decision: "approved" }, ctx), /is at b2b2b2b now/),
 	);
 	await answers(swarm, "Self-check", "ann", "narrow", "b2b2b2b");
 	await answers(swarm, "Judge", "vera", "one change", "b2b2b2b");
-	const now = { ...PUSH("b2b2b2b"), decision: "approved" as const };
+	const now = { ...PUSH("b2b2b2b"), seen: await lastSeen(swarm), decision: "approved" as const };
 	const before = said().length;
 	const both = await as(boss, swarm, (decide, ctx) =>
 		Promise.allSettled([decide.decideStage(now, ctx), decide.decideStage(now, ctx)]),
@@ -196,9 +199,91 @@ it("approves the commit a person saw and no other, and tells the coordinator onc
 	assert.match(said().at(-1)!, /commit b2b2b2b: a person approved stage Push/);
 });
 
+it("sends a commit back for a person, and takes no push of it then", async () => {
+	const swarm = await pushing("Send back");
+	const back = { ...PUSH(), seen: await lastSeen(swarm), decision: "sentBack" as const, note: "Too wide" };
+	const ann = await k.person("Anna");
+	readers.add(callerKey(ann));
+	await as(ann, swarm, (decide, ctx) => refused(decide.decideStage(back, ctx), "forbidden", "mayNotSend"));
+	await as(boss, swarm, (decide, ctx) => decide.decideStage(back, ctx));
+	assert.match(
+		said().at(-1)!,
+		/a1a1a1a: a person sent it back at stage Push. It needs a new commit.\nThey wrote: Too wide/,
+	);
+	assert.equal((await flowOf(swarm)).changes[0]!.needs, "fix");
+	const doing = { ...PUSH(), caller: caller("ann") };
+	await agents(swarm, (work, ctx) => assert.rejects(work.ready(doing, ctx), /needs a new commit/));
+	await as(boss, swarm, async (decide, ctx) => {
+		const seen = await lastSeen(swarm);
+		await assert.rejects(decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx), /doesn't wait for that/);
+	});
+	await submit(swarm, "b2b2b2b");
+	assert.equal((await flowOf(swarm)).changes[0]!.at, 0);
+});
+
+it("goes on after two failed commits only by a person's word, then for two more", async () => {
+	const swarm = await working("Go on");
+	const fail = (commit: string) =>
+		agents(swarm, (work, ctx) =>
+			work.answer(
+				{
+					doing: { change: 1, stage: "Self-check", commit, caller: caller("ann") },
+					answers: [{ item: "narrow", answer: "fail", note: "cut" }],
+				},
+				ctx,
+			),
+		);
+	const needs = async () => (await flowOf(swarm)).changes[0]!.needs;
+	const goOn = async (commit: string) => ({
+		...{ change: 1, stage: "Self-check", commit },
+		...{ seen: await lastSeen(swarm), decision: "goOn" as const },
+	});
+	await submit(swarm, "a1");
+	await fail("a1");
+	const early = await goOn("a1");
+	await as(boss, swarm, (decide, ctx) => assert.rejects(decide.decideStage(early, ctx), /doesn't wait for that/));
+	await submit(swarm, "a2");
+	await fail("a2");
+	assert.equal(await needs(), "decision");
+	await assert.rejects(submit(swarm, "a3"), /a person decides on the board/);
+	const word = await goOn("a2");
+	await as(boss, swarm, (decide, ctx) => decide.decideStage(word, ctx));
+	assert.match(said().at(-1)!, /a person says to go on after two failed commits at stage Self-check/);
+	assert.equal(await needs(), "fix");
+	for (const commit of ["a3", "a4"]) {
+		await submit(swarm, commit);
+		await fail(commit);
+	}
+	assert.equal(await needs(), "decision");
+});
+
+it("takes a decision only on the evidence the person saw", async () => {
+	const swarm = await pushing("Evidence");
+	const seen = await lastSeen(swarm);
+	for (const other of [seen - 1, seen + 1])
+		await as(boss, swarm, (decide, ctx) =>
+			assert.rejects(
+				decide.decideStage({ ...PUSH(), seen: other, decision: "approved" }, ctx),
+				/There is newer evidence/,
+			),
+		);
+	assert.equal((await flowOf(swarm)).changes[0]!.needs, "approval");
+	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx));
+});
+
+it("keeps the repository of a change once a commit was submitted", async () => {
+	const swarm = await working("Folder");
+	const move = (folder: string) => agents(swarm, (work, ctx) => work.updateChange({ change: 1, folder }, ctx));
+	await move("/other");
+	await submit(swarm, "a1a1a1a");
+	await assert.rejects(move("/third"), /its commits are from \/other/);
+	assert.equal((await flowOf(swarm)).changes[0]!.folder, "/other");
+});
+
 it("records only commands that were allowed to begin, and their result once", async () => {
 	const swarm = await pushing("Ran");
-	await as(boss, swarm, (decide, ctx) => decide.decideStage({ ...PUSH(), decision: "approved" }, ctx));
+	const approval = { ...PUSH(), seen: await lastSeen(swarm), decision: "approved" as const };
+	await as(boss, swarm, (decide, ctx) => decide.decideStage(approval, ctx));
 	const result = { pass: true, command: "git push", exitCode: 0, output: "" };
 	const doing = { ...PUSH(), caller: caller("ann") };
 	await agents(swarm, async (work, ctx) => {
@@ -256,6 +341,7 @@ it("is not finished with open changes, and tells who waits for one that is dropp
 
 it("tells a decision that was saved and then cut off once the server is back, once", async () => {
 	const swarm = await pushing("Cut");
+	const seen = await lastSeen(swarm);
 	const before = said().length;
 	const host = k.host as { root: unknown };
 	const run = host.root;
@@ -265,7 +351,7 @@ it("tells a decision that was saved and then cut off once the server is back, on
 			reached.resolve();
 			return new Promise(() => {});
 		};
-		void decide.decideStage({ ...PUSH(), decision: "approved" }, ctx).catch(() => {});
+		void decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx).catch(() => {});
 		await reached.promise;
 		host.root = run;
 	});
@@ -324,12 +410,13 @@ it("tells nothing of a decision that was never saved", async () => {
 
 it("keeps a decision when the coordinator can't be told, says so, and tells it later", async () => {
 	const swarm = await pushing("Unheard");
+	const seen = await lastSeen(swarm);
 	const before = said().length;
 	sent = async () => {
 		throw invalid("args", "The session's work ended");
 	};
 	await as(boss, swarm, (decide, ctx) =>
-		refused(decide.decideStage({ ...PUSH(), decision: "approved" }, ctx), "forbidden", "savedNotTold"),
+		refused(decide.decideStage({ ...PUSH(), seen, decision: "approved" }, ctx), "forbidden", "savedNotTold"),
 	);
 	sent = async () => {};
 	assert.equal((await flowOf(swarm)).changes[0]!.needs, "stage");

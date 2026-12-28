@@ -21,6 +21,7 @@ export const messages = swarmPlugin.messages({
 		noSession: "This swarm is in no session here.",
 		mayNotSend: "You may not write to this session's agent.",
 		mayNotAccept: "Accepting a workflow needs the right to edit Swarm's settings: it applies to this whole Pi.",
+		changeMoved: "This changed since you looked. Read it again.",
 		savedNotTold: "Your decision is saved, but the coordinator could not be told. Write to it yourself.",
 		goal: "Goal",
 		draft: "Waiting for your approval",

@@ -334,10 +334,11 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 		.addMembers({
 			state: { flow: FlowView },
 			methods: {
-				/** `stage`, `commit`: what the person saw; refused once it is another. */
+				/** `stage`, `commit`, `seen` (the number of the change's last evidence, 0: none): refused once they are others. */
 				decideStage: method(
 					obj({
 						...DOING,
+						seen: int({ min: 0 }),
 						decision: oneOf("approved", "sentBack", "goOn"),
 						note: opt(str({ max: 2_000 })),
 					}),
