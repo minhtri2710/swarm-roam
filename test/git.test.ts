@@ -12,6 +12,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, it } from "node:test";
@@ -496,4 +497,32 @@ it("takes no tag for the branch of the same name when it looks whether a push ar
 	assert.deepEqual(await look(sha, "release"), ["missing"]);
 	git(dir, "push", "-q", "origin", `${sha}:refs/heads/release`);
 	assert.deepEqual(await look(sha, "release"), ["there"]);
+});
+
+it("asks all push addresses at once, and gives up on those that never answer", async () => {
+	const [remote, behind] = ["swarm remote ", "swarm behind "].map((name) => {
+		const made = realpathSync(mkdtempSync(join(tmpdir(), name)));
+		dirs.push(made);
+		git(made, "init", "--bare", "-b", "main");
+		return made;
+	}) as [string, string];
+	const sockets: Socket[] = [];
+	const silent = createServer((socket) => sockets.push(socket.on("error", () => {})));
+	await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
+	const { port } = silent.address() as AddressInfo;
+	const sha = commit(dir, "a.txt", "two\n");
+	const addresses = [`http://127.0.0.1:${port}/a.git`, remote, `http://127.0.0.1:${port}/b.git`, behind];
+	git(dir, "remote", "add", "origin", remote);
+	for (const one of addresses) git(dir, "remote", "set-url", "--push", "--add", "origin", one);
+	git(dir, "push", "-q", remote, `${sha}:refs/heads/main`);
+	git(dir, "push", "-q", behind, `${base}:refs/heads/main`);
+	const looking = look(sha, "main");
+	try {
+		const late = new Promise<string>((done) => setTimeout(done, 35_000, "still asking").unref());
+		assert.deepEqual(await Promise.race([looking, late]), ["unknown", "there", "unknown", "missing"]);
+	} finally {
+		for (const socket of sockets) socket.destroy();
+		silent.close();
+		await looking.catch(() => {});
+	}
 });

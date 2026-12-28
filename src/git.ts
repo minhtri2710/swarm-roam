@@ -157,12 +157,15 @@ git hash-object --no-filters --stdin-paths <"$1" >"$1-ids"
 	done
 } | git hash-object --stdin`;
 
-/** Prints whether address $1 has commit $3 on branch $2, at its tip or below; fails when it can't be asked. */
+/** How long one push address may take to say what it has. */
+const LOOK_TIMEOUT_S = 20;
+
+/** Prints whether address $1 has commit $3 on branch $2, at its tip or below; fails when it can't be asked. $4: its place in the list. */
 const LOOK = `export GIT_TERMINAL_PROMPT=0
 git ls-remote --exit-code -- "$1" "$2" >/dev/null 2>&1
 case $? in 0) ;; 2) echo missing; exit ;; *) exit 1 ;; esac
-git fetch -q --no-tags --no-auto-maintenance -- "$1" "$2" >/dev/null 2>&1 || exit 1
-git merge-base --is-ancestor "$3" FETCH_HEAD
+git fetch -q --no-tags --no-auto-maintenance --no-write-fetch-head -- "$1" "+$2:refs/swarm/$4" >/dev/null 2>&1 || exit 1
+git merge-base --is-ancestor "$3" "refs/swarm/$4"
 case $? in 0) echo there ;; 1) echo missing ;; *) exit 1 ;; esac`;
 
 /** A git repository as an agent in `cwd` sees it. */
@@ -575,13 +578,15 @@ export class Repo {
 		const [path, settings] = [gitDir.slice(0, -"/.git".length), settingsOf(gitDir)];
 		// As they were set: git turns them into the addresses it pushes to, also when it fetches.
 		const all = await this.frozen(path, settings, ["config", "--local", "--get-all", "remote.origin.pushurl"]);
-		const states: Arrived = [];
-		for (const address of all.split("\n")) {
-			const asked = this.frozen(path, settings, [address, `refs/heads/${branch}`, sha], { script: LOOK });
-			const said = await asked.catch(() => "unknown");
-			if (this.context.abortSignal?.aborted) throw this.context.abortSignal.reason;
-			states.push(said === "there" || said === "missing" ? said : "unknown");
-		}
+		const states = await Promise.all(
+			all.split("\n").map(async (address, at): Promise<Arrived[number]> => {
+				const args = [address, `refs/heads/${branch}`, sha, `${at}`];
+				const how = { script: LOOK, timeout: LOOK_TIMEOUT_S };
+				const said = await this.frozen(path, settings, args, how).catch(() => "unknown");
+				return said === "there" || said === "missing" ? said : "unknown";
+			}),
+		);
+		if (this.context.abortSignal?.aborted) throw this.context.abortSignal.reason;
 		return states;
 	}
 
