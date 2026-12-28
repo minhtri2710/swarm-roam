@@ -21,6 +21,7 @@ import { chord, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker"
 import { answered, defineTool, getThingWith } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	Answer,
+	type Arrived,
 	ChangeView,
 	COORDINATOR,
 	Evidence,
@@ -156,7 +157,8 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 				"proposes a new version of a workflow, which a person accepts or declines on the board: end your turn then. A " +
 				"stage has a name; by: maker (who submitted the commit), judge (a verifier who submitted none of the change), " +
 				"coordinator or anyone; items to answer, or commands that must exit 0 in a clean repository with only the commit and its history, where git runs no hooks; heavy: " +
-				"true for commands that run alone; minutes for each command; approval: true when a person must approve the " +
+				"true for commands that run alone; minutes for each command; branch: where the commands push to, so that they pass only " +
+				"once every push address of origin has the commit there: name it for each push to a branch; approval: true when a person must approve the " +
 				"commit first; waits: true on the first stage that must not begin before the changes it comes after are done, " +
 				"such as the push; onFail: fix (needs a new commit) or retry (the same commit may try again).",
 			parameters: obj({
@@ -247,7 +249,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 			}),
 			structuredOutputSchema: obj({ result: Evidence, change: ChangeView }),
 			execute: async ({ swarm, change, stage: name, commit: given, answers }, api, context) => {
-				const { stages, commits, folder } = changeIn(await flowNow(swarm, context), change);
+				const { stages, commits, folder, at, mayHaveRun } = changeIn(await flowNow(swarm, context), change);
 				const newest = commits.at(-1)?.sha;
 				const commit = newest?.startsWith(given) ? newest : given;
 				const caller = { name: callerOf(api), conversation: conversationKey(api.conversationId) };
@@ -256,7 +258,36 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 				if (answers !== undefined || stage?.commands === undefined)
 					await work(swarm, context, (to, ctx) => to.answer({ doing, answers: answers ?? [] }, ctx));
 				else {
-					const { commands, heavy = false, minutes } = stage;
+					const { commands, heavy = false, minutes, branch } = stage;
+					const pushes = commits.at(-1)?.pushes ?? [];
+					const missed = (arrived: Arrived) => {
+						const which = (state: Arrived[number]) =>
+							pushes.filter((_, i) => arrived[i] === state).map(({ address }) => address);
+						const said = [
+							["has the commit", which("there")],
+							["doesn't have it", which("missing")],
+							["couldn't be asked", which("unknown")],
+						] as const;
+						return invalid(
+							"args",
+							`Stage ${name} may have run, but has not passed. Branch ${branch} there: ${said.flatMap(([what, all]) => (all.length === 0 ? [] : [`${what}: ${all.join(", ")}`])).join("; ")}. On the board a person decides what happens now: end your turn.`,
+						);
+					};
+					if (mayHaveRun && branch !== undefined && commit === newest && stages[at!] === stage) {
+						const repo = await Repo.at(envOf(api), context, folder);
+						let arrived: Arrived = [];
+						const none = agentShell(api, context, { stage: true });
+						const look = async (gitDir: string) => {
+							if (JSON.stringify(await repo.pushes(commit, gitDir)) !== JSON.stringify(pushes))
+								throw new Error(
+									"A push would go to another address now than when the commit was submitted: put that back",
+								);
+							arrived = await repo.arrived(gitDir, commit, branch);
+						};
+						await repo.check(shortId(swarm), commit, [], none, true, look);
+						await work(swarm, context, (to, ctx) => to.looked({ doing, arrived }, ctx));
+						throw missed(arrived);
+					}
 					await work(swarm, context, (to, ctx) => to.ready(doing, ctx));
 					const lane = heavy && (await api.agent(context)).callable.some((tool) => tool.name === LANE);
 					const place = { session: session(), swarm, change, stage: name, commit, heavy, lane };
@@ -270,12 +301,14 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								...(heavy ? { heavy: lane ? "lane" : "own" } : {}),
 							});
 							// Before each command: one that ran may have changed where a push goes.
+							let arrived: Arrived | undefined;
 							const failed = await repo.check(
 								shortId(swarm),
 								commit,
 								commands,
 								async (command, at, gitDir) => {
-									const target = { folder, pushes: await repo.pushes(commit, gitDir), commands };
+									const now = { folder, pushes: await repo.pushes(commit, gitDir), commands };
+									const target = { ...now, ...(branch === undefined ? {} : { branch }) };
 									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
 									return shell(command, at, gitDir).catch(async (error) => {
 										await ended(api, swarm, run, markOf(gitDir!), context);
@@ -283,6 +316,14 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 									});
 								},
 								true,
+								async (gitDir) => {
+									if (branch === undefined) return;
+									// The last command may have changed them.
+									const same = JSON.stringify(await repo.pushes(commit, gitDir)) === JSON.stringify(pushes);
+									arrived = same
+										? await repo.arrived(gitDir, commit, branch)
+										: pushes.map(() => "unknown" as const);
+								},
 							);
 							const passed = { command: commands.join("\n"), exitCode: 0, output: "" };
 							const ran = failed ?? passed;
@@ -294,7 +335,10 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 							const output = [...said, ran.output].filter(Boolean).join("\n");
 							const result = { pass: failed === undefined, ...ran, output };
 							// They ran, so it is recorded, also when the swarm was stopped at that moment.
-							await work(swarm, context, (to, ctx) => to.ran({ run, result }, ctx));
+							await work(swarm, context, (to, ctx) =>
+								to.ran({ run, result, ...(arrived === undefined ? {} : { arrived }) }, ctx),
+							);
+							if (arrived?.some((one) => one !== "there")) throw missed(arrived);
 						},
 						context,
 					);

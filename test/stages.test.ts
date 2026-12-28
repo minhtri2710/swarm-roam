@@ -8,6 +8,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -161,12 +162,13 @@ const decide = (
 	change: number,
 	stage: string,
 	commit: string,
-	decision: "approved" | "sentBack" | "goOn" = "approved",
+	decision: "approved" | "sentBack" | "goOn" | "arrived" = "approved",
 ) =>
 	asOwner((to, flow, ctx) => {
 		const { evidence, folder, commits, stages } = flow().changes.find(({ n }) => n === change)!;
-		const { commands = [] } = stages.find(({ name }) => name === stage)!;
-		const shown = { seen: evidence.at(-1)?.n ?? 0, folder, pushes: commits.at(-1)!.pushes, commands };
+		const { commands = [], branch } = stages.find(({ name }) => name === stage)!;
+		const what = { folder, pushes: commits.at(-1)!.pushes, commands, ...(branch && { branch }) };
+		const shown = { seen: evidence.at(-1)?.n ?? 0, ...what };
 		return to.decideStage({ change, stage, commit, ...shown, decision }, ctx);
 	});
 /** Has a member run `code`; its answer. */
@@ -524,4 +526,36 @@ it("runs nothing on files that need a filter, and names the submodules it leaves
 	const { result } = await main<Done>(stage(sub.n, "Suite", sub.sha));
 	assert.deepEqual([result.pass, /submodules.*empty.*: sub/.test(result.output!)], [false, true], result.output);
 	await dropped(sub.n);
+});
+
+it("looks whether a push arrived at every address, and lets no other run pass for it", async () => {
+	const push = (command: string): Stage[] => [{ ...STAGES[3]!, commands: [command], branch: "main" }];
+	await accepted("Arrives", push("git push -q origin HEAD:main"));
+	await accepted("Says so", push("true"));
+	const good = await made("Arrives", () => {});
+	await decide(good.n, "Push", good.sha);
+	assert.equal((await main<Done>(stage(good.n, "Push", good.sha))).result.pass, true);
+	// It exits 0 and pushes nothing; the second address isn't there at all.
+	const other = bare();
+	git(dir, "remote", "set-url", "--push", "origin", remote);
+	git(dir, "remote", "set-url", "--push", "--add", "origin", other);
+	const bad = await made("Says so", () => {});
+	await decide(bad.n, "Push", bad.sha);
+	const away = `${other}-away`;
+	renameSync(other, away);
+	const said = await refused(stage(bad.n, "Push", bad.sha));
+	assert.match(said, new RegExp(`doesn't have it: ${remote}.*couldn't be asked: ${other}`, "s"));
+	const now = () => asOwner(async (_to, flow) => flow().changes.find(({ n }) => n === bad.n)!);
+	assert.deepEqual([(await now()).mayHaveRun, (await now()).arrived?.states], [true, ["missing", "unknown"]]);
+	// Below the tip counts, and asking again runs no command.
+	renameSync(away, other);
+	const tree = git(dir, "rev-parse", "HEAD^{tree}");
+	const above = git(dir, "commit-tree", "-p", bad.sha, "-m", "above", tree);
+	for (const one of [remote, other]) git(dir, "push", "-q", one, `${above}:refs/heads/main`);
+	assert.match(await refused(stage(bad.n, "Push", bad.sha)), /a person decides/);
+	assert.deepEqual((await now()).arrived?.states, ["there", "there"]);
+	await decide(bad.n, "Push", bad.sha, "arrived");
+	assert.equal((await now()).status, "done");
+	git(dir, "config", "--unset-all", "remote.origin.pushurl");
+	rmSync(other, { recursive: true });
 });

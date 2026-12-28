@@ -86,6 +86,10 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
 - What is kept of a command and its output, in stages and in checks, has secrets of well-known shapes blanked (tokens,
   keys, passwords in addresses). Others get through, and everyone who may read the swarm sees them. The agent's own
   conversation shows the output as its `bash` tool gives it.
+- A stage can name the branch it pushes to. Once its commands exit 0, Swarm asks every push address of `origin` for that
+  branch, and the stage passes only if each has the commit, at the tip or below it. Otherwise it says that it may have run,
+  and where the commit is, is not, or couldn't be asked. Once all have it, you can let the stage pass without running it
+  again. For a stage without a branch, as one that publishes a package, Swarm doesn't check that anything arrived.
 - Git runs no hooks in a stage. What a hook checked before a push has to be a stage of its own.
 - Heavy ones run one at a time on this Pi: through the Lane
   plugin where the agent has its tool, otherwise by Swarm, which knows only its own heavy commands.

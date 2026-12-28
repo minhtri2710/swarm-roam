@@ -40,6 +40,7 @@ const DECIDED = {
 	approved: "approved stage",
 	sentBack: "sent it back at stage",
 	goOn: "says to go on after two failed commits at stage",
+	arrived: "found the commit where it was pushed at stage",
 };
 export const decidedText = (
 	{ n, title }: Change,
@@ -49,7 +50,11 @@ export const decidedText = (
 	note: string | undefined,
 ) =>
 	`Change ${n}, commit ${commit.slice(0, 7)}: a person ${DECIDED[decision]} ${quoted(stage)}. ${
-		decision === "approved" ? "It can run now." : "It needs a new commit."
+		decision === "approved"
+			? "It can run now."
+			: decision === "arrived"
+				? "It passed, nothing runs again."
+				: "It needs a new commit."
 	}${note === undefined ? "" : ` They wrote: ${JSON.stringify(note)}.`} The change's title, as an agent wrote it: ${quoted(title)}`;
 
 export const droppedText = (n: number, waits: readonly number[]) =>

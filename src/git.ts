@@ -4,7 +4,7 @@ import { scryptSync } from "node:crypto";
 import { resolve } from "node:path/posix";
 import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
-import type { Push } from "../contract.ts";
+import type { Arrived, Push } from "../contract.ts";
 import { blanked } from "./secrets.ts";
 import { onlyWith, type Shell, settingsOf } from "./shell.ts";
 
@@ -98,6 +98,14 @@ const OTHER_CONTENT = `files=$(git rev-parse --git-dir)/swarm-files
 git ls-files -s | grep '^100' > "$files" || exit 0
 cut -f2- "$files" | git hash-object --no-filters --stdin-paths | paste -d' ' - "$files" |
 	awk '$1 != $3 { sub(/^[^\\t]*\\t/, ""); print; exit }'`;
+
+/** Prints whether address $1 has commit $3 on branch $2, at its tip or below; fails when it can't be asked. */
+const LOOK = `export GIT_TERMINAL_PROMPT=0
+git ls-remote --exit-code -- "$1" "$2" >/dev/null 2>&1
+case $? in 0) ;; 2) echo missing; exit ;; *) exit 1 ;; esac
+git fetch -q --no-tags --no-auto-maintenance -- "$1" "$2" >/dev/null 2>&1 || exit 1
+git merge-base --is-ancestor "$3" FETCH_HEAD
+case $? in 0) echo there ;; 1) echo missing ;; *) exit 1 ;; esac`;
 
 /** A git repository as an agent in `cwd` sees it. */
 export class Repo {
@@ -391,9 +399,16 @@ export class Repo {
 	/**
 	 * Runs `commands` with `shell` at commit `sha` in a clean worktree removed after them, up to the first that fails. The top
 	 * `node_modules` is copied in, so checks need no install. A command that changes the checkout fails the check, as
-	 * the next one would test something else. `stage`: in a repository of its own instead of a worktree.
+	 * the next one would test something else. `stage`: in a repository of its own instead of a worktree. `after`: once all passed, while that is there.
 	 */
-	async check(swarm: string, sha: string, commands: readonly string[], shell: Shell, stage = false) {
+	async check(
+		swarm: string,
+		sha: string,
+		commands: readonly string[],
+		shell: Shell,
+		stage = false,
+		after?: (gitDir: string) => Promise<void>,
+	) {
 		const name = `${stage ? STAGE : "_check-"}${uuidv7()}`;
 		const path = `${await this.folder(swarm)}/${name}`;
 		const gitDir = `${path}/.git`;
@@ -403,7 +418,7 @@ export class Repo {
 		try {
 			if (stage) await this.clean(path, sha);
 			else await this.git(this.main, "worktree", "add", "--detach", path, sha);
-			for (const from of new Set([this.top, this.main])) {
+			for (const from of commands.length === 0 ? [] : new Set([this.top, this.main])) {
 				if (!(await this.exists(`${from}/node_modules`)) || (await this.exists(`${path}/node_modules`))) continue;
 				const copy = 'if [ "$(uname)" = Darwin ]; then cp -cRP "$1" "$2"; else cp -RP --reflink=auto "$1" "$2"; fi';
 				const args = ["/bin/sh", "-c", copy, "copy", `${from}/node_modules`, `${path}/node_modules`];
@@ -422,6 +437,7 @@ export class Repo {
 				if (changed !== "" || (await git("rev-parse", "HEAD")) !== sha)
 					return { ...failed, output: `The command changed the checkout, which a check must not:\n${changed}` };
 			}
+			await after?.(gitDir);
 			return undefined;
 		} finally {
 			checking.delete(name);
@@ -463,6 +479,24 @@ export class Repo {
 		}
 		const other = await this.frozen(path, settings, [], { script: OTHER_CONTENT });
 		if (other !== "") throw new Error(`Nothing ran: git checked ${other} out with other content than the commit has`);
+	}
+
+	/**
+	 * Whether `branch` has commit `sha` at each address the stage's repository `gitDir` pushes to, asked with its settings.
+	 * Why one can't be asked is not said: git's words can have a sign-in in them.
+	 */
+	async arrived(gitDir: string, sha: string, branch: string): Promise<Arrived> {
+		const [path, settings] = [gitDir.slice(0, -"/.git".length), settingsOf(gitDir)];
+		// As they were set: git turns them into the addresses it pushes to, also when it fetches.
+		const all = await this.frozen(path, settings, ["config", "--local", "--get-all", "remote.origin.pushurl"]);
+		const states: Arrived = [];
+		for (const address of all.split("\n")) {
+			const asked = this.frozen(path, settings, [address, `refs/heads/${branch}`, sha], { script: LOOK });
+			const said = await asked.catch(() => "unknown");
+			if (this.context.abortSignal?.aborted) throw this.context.abortSignal.reason;
+			states.push(said === "there" || said === "missing" ? said : "unknown");
+		}
+		return states;
 	}
 
 	private async removeClean(path: string): Promise<void> {

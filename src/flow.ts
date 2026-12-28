@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, Gives, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
+	type Arrived,
 	type Change,
 	type ChangeView,
 	type Commit,
@@ -100,6 +101,7 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 			blockers: change.status === "open" ? blockers(changes, change) : [],
 			...(now === undefined ? {} : { at: now.at, needs: now.needs }),
 			...(now?.mayHaveRun ? { mayHaveRun: true } : {}),
+			...(now?.mayHaveRun && now.cut?.arrived ? { arrived: now.cut.arrived } : {}),
 			...(run === undefined ? {} : { run }),
 		};
 	};
@@ -246,6 +248,12 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 		const verifier = swarm().members.some(({ name, verifier }) => name === caller.name && verifier);
 		return mayDo(one, standingOf(next, one, run), stage, commit, { ...caller, verifier }, next.changes);
 	};
+	/** What a look found, one answer for each push address. */
+	const lookOf = ({ commits }: Change, arrived: Arrived = []): Arrived => {
+		if (arrived.length === 0 || arrived.length !== commits.at(-1)!.pushes.length)
+			throw new Error("Say of each push address whether the commit is there");
+		return arrived;
+	};
 	const drop = (next: Flow, n: number) => {
 		unfinished();
 		put(next, { ...changeOf(next.changes, n), status: "dropped" });
@@ -295,14 +303,14 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 					stage: string;
 					commit: string;
 					seen: number;
-					decision: "approved" | "sentBack" | "goOn";
+					decision: Exclude<Evidence["kind"], "result">;
 					note?: string;
 				} & Target,
 				ctx: Call,
 			) => {
 				const by = await mayDecideHere(ctx);
-				const { change: n, stage, commit, seen, folder, pushes, commands, decision: kind, note } = args;
-				const target = { folder, pushes, commands };
+				const { change: n, stage, commit, seen, folder, pushes, commands, branch, decision: kind, note } = args;
+				const target = { folder, pushes, commands, ...(branch === undefined ? {} : { branch }) };
 				await telling((next) => {
 					unfinished();
 					const one = changeOf(next.changes, n);
@@ -317,7 +325,9 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 						throw invalid("args", (error as Error).message, { message: messages.message("changeMoved") });
 					}
 					const said = note === undefined || note.trim() === "" ? {} : { note };
+					const run = kind === "arrived" ? standingOf(next, one)?.cut?.run : undefined;
 					add(next, { change: n, commit, stage, kind, pass: kind !== "sentBack", by, target, ...said });
+					next.begun = next.begun.filter((begun) => begun.run !== run);
 					return decidedText(one, stage, commit, kind, said.note);
 				}, ctx);
 				return null;
@@ -436,16 +446,46 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				{
 					run,
 					result,
-				}: { run: string; result: { pass: boolean; command: string; exitCode: number | null; output: string } },
+					arrived,
+				}: {
+					run: string;
+					result: { pass: boolean; command: string; exitCode: number | null; output: string };
+					arrived?: Arrived;
+				},
 				ctx: Call,
 			) => {
 				await change((next) => {
 					const begun = next.begun.find((one) => one.run === run);
 					if (begun === undefined)
 						throw new Error("These commands began under no stage that still waits for them");
+					const change = next.changes.find(({ n }) => n === begun.change)!;
+					const { branch } = stagesIn(change).find(({ name }) => name === begun.stage)!;
+					if (result.pass && branch !== undefined) {
+						const states = lookOf(change, arrived);
+						if (states.some((one) => one !== "there")) {
+							// It keeps counting as one that may have run.
+							begun.arrived = { at: Date.now(), states };
+							return;
+						}
+					}
 					next.begun = next.begun.filter((one) => one !== begun);
-					const { run: _, n: __, ...what } = begun;
+					const { run: _, n: __, arrived: ___, ...what } = begun;
 					add(next, { ...what, kind: "result", ...result });
+				}, ctx);
+				return null;
+			},
+			looked: async ({ doing, arrived }: { doing: Doing; arrived: Arrived }, ctx: Call) => {
+				await change((next) => {
+					unfinished();
+					const one = changeOf(next.changes, doing.change);
+					const now = standingOf(next, one);
+					if (!now?.mayHaveRun || now.stage.name !== doing.stage || one.commits.at(-1)!.sha !== doing.commit)
+						throw new Error(`Change ${one.n} doesn't wait for a look at stage ${doing.stage}`);
+					const run = now.cut!.run;
+					next.begun.find((begun) => begun.run === run)!.arrived = {
+						at: Date.now(),
+						states: lookOf(one, arrived),
+					};
 				}, ctx);
 				return null;
 			},

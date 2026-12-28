@@ -772,3 +772,50 @@ it("starts one heavy run at a time, the next once it is gone, and only a session
 	await b.leave();
 	await assert.rejects(hold(other, "c"));
 });
+
+it("passes a push that names its branch only once every address has the commit, else asks a person", async () => {
+	const swarm = await working("Arrived");
+	const stages: Stage[] = [
+		{
+			...{ name: "Push", by: "anyone", commands: ["git push"], branch: "main" },
+			...{ waits: true, approval: true, onFail: "retry" },
+		},
+	];
+	const version = await propose(swarm, "Looks", stages);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name: "Looks", version, accept: true }, ctx));
+	await agents(swarm, (work, ctx) =>
+		work.openChange({ title: "T", folder: "/repo", workflow: "Looks", after: [] }, ctx),
+	);
+	await submit(swarm, "p1", 2);
+	const now = async () => (await flowOf(swarm)).changes.find(({ n }) => n === 2)!;
+	const target = { ...TARGET, branch: "main" };
+	const decided = async (decision: "approved" | "arrived", more = {}) => {
+		const seen = (await now()).evidence.at(-1)?.n ?? 0;
+		const asked = { change: 2, stage: "Push", commit: "p1", seen, ...target, ...more, decision };
+		await as(boss, swarm, (decide, ctx) => decide.decideStage(asked, ctx));
+	};
+	await assert.rejects(decided("approved", { branch: "other" }), /another repository, push address/);
+	await decided("approved");
+	const doing = { change: 2, stage: "Push", commit: "p1", caller: caller("ann") };
+	const begin = (run: string) => agents(swarm, (work, ctx) => work.begin({ run, doing, target }, ctx));
+	const result = { pass: true, command: "git push", exitCode: 0, output: "" };
+	const ran = (run: string, arrived?: ("there" | "missing" | "unknown")[]) =>
+		agents(swarm, (work, ctx) => work.ran({ run, result, ...(arrived && { arrived }) }, ctx));
+	const looked = (arrived: ("there" | "missing" | "unknown")[]) =>
+		agents(swarm, (work, ctx) => work.looked({ doing, arrived }, ctx));
+	await assert.rejects(looked(["there"]), /doesn't wait/);
+	await begin("r1");
+	await assert.rejects(ran("r1"), /each push address/);
+	await ran("r1", ["unknown"]);
+	const one = await now();
+	assert.deepEqual([one.needs, one.mayHaveRun, one.arrived?.states], ["approval", true, ["unknown"]]);
+	assert.equal(one.evidence.filter(({ kind }) => kind === "result").length, 0);
+	await assert.rejects(begin("r2"), /may have run already/);
+	await assert.rejects(decided("arrived"), /doesn't wait for that/);
+	await looked(["missing"]);
+	await assert.rejects(decided("arrived"), /doesn't wait for that/);
+	await looked(["there"]);
+	await decided("arrived");
+	assert.match(said().at(-1)!, /found the commit where it was pushed.*nothing runs again/);
+	assert.equal((await now()).status, "done");
+});

@@ -33,12 +33,13 @@ export type Standing = {
 };
 
 const isOpen = ({ status }: Change) => status === "open";
+const passed = ({ kind, pass }: Evidence) => pass && (kind === "result" || kind === "arrived");
 const short = (sha: string) => sha.slice(0, 7);
 
 /** Refuses stages that could never be passed, or that would leave out a rule without saying so. */
 export function checkStages(stages: readonly Stage[]): void {
 	const names = new Set<string>();
-	for (const { name, items, commands, heavy, minutes } of stages) {
+	for (const { name, items, commands, heavy, minutes, branch } of stages) {
 		if (names.has(name)) throw new Error(`Stage ${name} is named twice`);
 		names.add(name);
 		if ((items === undefined) === (commands === undefined))
@@ -48,8 +49,10 @@ export function checkStages(stages: readonly Stage[]): void {
 				`A command of stage ${name} seems to have a secret in it, which everyone who reads the workflow would see: use an environment variable`,
 			);
 		if (items !== undefined && new Set(items).size < items.length) throw new Error(`Stage ${name} has an item twice`);
-		if (commands === undefined && (heavy || minutes !== undefined))
-			throw new Error(`Stage ${name} runs no commands, so heavy and minutes say nothing`);
+		if (commands === undefined && (heavy || minutes !== undefined || branch !== undefined))
+			throw new Error(`Stage ${name} runs no commands, so heavy, minutes and branch say nothing`);
+		if (branch !== undefined && !/^(?!.*(?:\.\.|\/\/|\.lock$))\w[\w./-]*$/.test(branch))
+			throw new Error(`Stage ${name} needs the plain name of a branch, such as main`);
 	}
 	if (!stages.some(({ waits }) => waits))
 		throw new Error("One stage needs waits: true, the one no change may enter before those it comes after are done");
@@ -124,16 +127,22 @@ export const blockers = (changes: readonly Change[], change: Change): number[] =
 	change.after.filter((n) => changes.find((other) => other.n === n)?.status !== "done");
 
 /** What `stage` runs on for the newest commit of `change`. */
-export const targetOf = ({ folder, commits }: Change, { commands = [] }: Stage): Target => ({
+export const targetOf = ({ folder, commits }: Change, { commands = [], branch }: Stage): Target => ({
+	...(branch === undefined ? {} : { branch }),
 	...{ folder, pushes: commits.at(-1)?.pushes ?? [], commands },
 });
 export const sameTarget = (a: Target, b: Target) =>
-	JSON.stringify([a.folder, a.pushes, a.commands]) === JSON.stringify([b.folder, b.pushes, b.commands]);
+	JSON.stringify([a.folder, a.pushes, a.commands, a.branch]) ===
+	JSON.stringify([b.folder, b.pushes, b.commands, b.branch]);
 
 /** Whether stage `name` may do what can't be done twice: one that comes with the push or after it, or needs an approval. */
 export function acts(stages: readonly Stage[], name: string): boolean {
 	const at = stages.findIndex((stage) => stage.name === name);
-	return stages[at]?.approval === true || stages.slice(0, at + 1).some(({ waits }) => waits);
+	return (
+		stages[at]?.approval === true ||
+		stages[at]?.branch !== undefined ||
+		stages.slice(0, at + 1).some(({ waits }) => waits)
+	);
 }
 
 /** Whether `begun`, of whatever change, is of the repository and push addresses the newest commit of `change` has. */
@@ -164,16 +173,16 @@ export function failedInARow(changes: readonly Change[], evidence: readonly Evid
 	const since = Math.max(0, ...decided(changes, evidence).map(({ n }) => n));
 	const failed = new Set<string>();
 	for (const { change: n, commit, stage, kind, pass, n: at } of evidence) {
-		if (at <= since || kind !== "result") continue;
+		if (at <= since || (kind !== "result" && kind !== "arrived")) continue;
 		const stages = stagesOf(changes.find((change) => change.n === n)!);
 		if (!mustFix(stages, stage)) continue;
 		if (!pass) failed.add(commit);
 		else if (failed.size < 2) {
-			const passed = evidence.filter(
-				(one) => one.change === n && one.commit === commit && one.kind === "result" && one.pass && one.n <= at,
+			const before = evidence.filter(
+				(one) => one.change === n && one.commit === commit && passed(one) && one.n <= at,
 			);
 			const all = stages.filter(({ onFail }) => onFail === "fix");
-			if (all.every(({ name }) => passed.some((one) => one.stage === name))) failed.clear();
+			if (all.every(({ name }) => before.some((one) => one.stage === name))) failed.clear();
 		}
 	}
 	return failed.size;
@@ -211,7 +220,7 @@ export function standing(
 	const commit = change.commits.at(-1)?.sha;
 	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit", mayHaveRun: false };
 	const of = (name: string) => evidence.filter((one) => one.commit === commit && one.stage === name);
-	const at = stages.findIndex(({ name }) => !of(name).some(({ kind, pass }) => kind === "result" && pass));
+	const at = stages.findIndex(({ name }) => !of(name).some(passed));
 	if (at === -1) return undefined;
 	const stage = stages[at]!;
 	const here = of(stage.name);
@@ -313,10 +322,16 @@ export function mayDecide(
 	now: Standing | undefined,
 	name: string,
 	commit: string,
-	kind: "approved" | "sentBack" | "goOn",
+	kind: Exclude<Evidence["kind"], "result">,
 ): void {
 	sameCommit(change, commit);
-	if (now?.stage.name !== name || now.needs !== (kind === "goOn" ? "decision" : "approval"))
+	const states = now?.cut?.arrived?.states ?? [];
+	const arrived = now?.mayHaveRun === true && states.length > 0 && states.every((one) => one === "there");
+	if (
+		now?.stage.name !== name ||
+		now.needs !== (kind === "goOn" ? "decision" : "approval") ||
+		(kind === "arrived" && !arrived)
+	)
 		throw new Error(`Change ${change.n} doesn't wait for that at stage ${name}`);
 }
 

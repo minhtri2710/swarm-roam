@@ -143,6 +143,8 @@ export const Stage = obj({
 	by: oneOf("maker", "judge", "coordinator", "anyone"),
 	items: opt(arr(str({ min: 1, max: 300 }), { min: 1, max: 20 })),
 	commands: opt(arr(str({ min: 1, max: 2_000 }), { min: 1, max: 8 })),
+	/** Where the commands push to: they pass only once each push address has the commit there. */
+	branch: opt(str({ min: 1, max: 200 })),
 	/** Only one such stage runs at a time on this Pi. */
 	heavy: opt(bool()),
 	/** For each command. */
@@ -209,20 +211,24 @@ export const Answer = obj({
 export type Answer = Static<typeof Answer>;
 
 /** What a stage's commands run on: the change's repository, where a push from it goes, and the commands. */
-const TARGET = { folder: FOLDER, pushes: Pushes, commands: arr(str()) };
+const TARGET = { folder: FOLDER, pushes: Pushes, commands: arr(str()), branch: opt(str()) };
+/** Whether each push address has the commit, in their order; `unknown`: it could not be asked. */
+const Arrived = arr(oneOf("there", "missing", "unknown"), { max: 20 });
+export type Arrived = Static<typeof Arrived>;
+const Look = obj({ at: int(), states: Arrived });
 export const Target = obj(TARGET);
 export type Target = Static<typeof Target>;
 
 /**
  * What was said or found of one commit at one stage. `approved`, `sentBack` and `goOn` (try again after two failed
- * commits) are a person's, on the `target` they saw; `n` numbers a change's evidence.
+ * commits) are a person's, on the `target` they saw, and so is `arrived`: a push that may have run did; `n` numbers a change's evidence.
  */
 export const Evidence = obj({
 	n: int(),
 	change: int(),
 	commit: str(),
 	stage: str(),
-	kind: oneOf("result", "approved", "sentBack", "goOn"),
+	kind: oneOf("result", "approved", "sentBack", "goOn", "arrived"),
 	pass: bool(),
 	by: str(),
 	at: int(),
@@ -242,7 +248,7 @@ const NOTICES = arr(obj({ id: str(), text: str() }));
 export const Flow = obj({
 	changes: arr(Change),
 	evidence: arr(Evidence),
-	begun: arr(obj({ run: RunId, ...DOING, by: str(), n: int() })),
+	begun: arr(obj({ run: RunId, ...DOING, by: str(), n: int(), arrived: opt(Look) })),
 	notices: NOTICES,
 	/** The number of the last evidence when a person last stopped the swarm: approvals up to it no longer count. */
 	stopped: opt(int()),
@@ -263,6 +269,8 @@ export const ChangeView = obj({
 	needs: opt(oneOf("commit", "fix", "decision", "changes", "approval", "stage")),
 	/** Its commands began, and nobody knows how that ended: only a person's new approval lets them run again. */
 	mayHaveRun: opt(bool()),
+	/** What the last look at the push addresses found then. */
+	arrived: opt(Look),
 	blockers: arr(int()),
 	run: opt(RunRow),
 });
@@ -359,7 +367,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 						...DOING,
 						seen: int({ min: 0 }),
 						...TARGET,
-						decision: oneOf("approved", "sentBack", "goOn"),
+						decision: oneOf("approved", "sentBack", "goOn", "arrived"),
 						note: opt(str({ max: 2_000 })),
 					}),
 				),
@@ -384,8 +392,10 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				ready: method(Doing),
 				/** `target`: as the worker found it right before a command. */
 				begin: method(obj({ run: RunId, doing: Doing, target: Target })),
-				/** The result of a run that `begin` allowed. */
-				ran: method(obj({ run: RunId, result: Ran })),
+				/** The result of a run that `begin` allowed. `arrived`: for a pass of a stage with a branch. */
+				ran: method(obj({ run: RunId, result: Ran, arrived: opt(Arrived) })),
+				/** A new look, for a stage that may have run. */
+				looked: method(obj({ doing: Doing, arrived: Arrived })),
 				/** That run ended without one; `began`: false where none of its commands can have started. */
 				cut: method(obj({ run: RunId, began: bool() })),
 			},
@@ -415,6 +425,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				"ready",
 				"begin",
 				"ran",
+				"looked",
 				"cut",
 			],
 		}),
