@@ -373,7 +373,16 @@ export class Repo {
 	private async clean(path: string, sha: string): Promise<void> {
 		const addresses = await this.addresses(this.main);
 		const format = sha.length === 64 ? "sha256" : "sha1";
-		await this.git(this.main, "init", "-q", "--template=", `--object-format=${format}`, path);
+		await this.git(
+			this.main,
+			"-c",
+			"core.hooksPath=/dev/null",
+			"init",
+			"-q",
+			"--template=",
+			`--object-format=${format}`,
+			path,
+		);
 		await this.git(path, "config", "core.hooksPath", "/dev/null");
 		await this.git(path, "remote", "add", "origin", addresses[0]!);
 		for (const address of addresses) await this.git(path, "config", "--add", "remote.origin.pushurl", address);

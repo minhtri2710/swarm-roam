@@ -379,6 +379,10 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 	for (const hook of ["post-checkout", "pre-push", "reference-transaction"])
 		writeFileSync(join(dir, ".git/hooks", hook), `#!/bin/sh\necho ${hook} >> '${ran}'\n`, { mode: 0o755 });
 	const seen: string[] = [];
+	const global = join(dir, "global");
+	const settings = `[user]\n\tname = T\n[core]\n\thooksPath = ${join(dir, ".git/hooks")}\n`;
+	writeFileSync(global, settings);
+	const before = process.env.GIT_CONFIG_GLOBAL;
 	const stage = (...commands: string[]) =>
 		repo.check(
 			"s1",
@@ -393,10 +397,20 @@ it("runs a stage's commands in a repository of its own: without the agent's hook
 			true,
 		);
 	writeFileSync(ran, "");
+	process.env.GIT_CONFIG_GLOBAL = global;
+	try {
+		assert.equal(await stage("grep broken a.txt"), undefined);
+		assert.equal(readFileSync(ran, "utf8"), "");
+	} finally {
+		if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+		else process.env.GIT_CONFIG_GLOBAL = before;
+	}
+	// The one above set it.
+	git(dir, "config", "--unset", `url.${other}.pushInsteadOf`);
 	assert.equal(await stage("grep broken a.txt", "git push -q origin HEAD:main"), undefined);
 	assert.deepEqual([git(remote, "rev-parse", "main"), git(other, "for-each-ref")], [sha, ""]);
 	assert.equal(readFileSync(ran, "utf8"), "");
-	assert.deepEqual(seen, [remote, remote]);
+	assert.deepEqual(seen, [remote, remote, remote]);
 	assert.match((await stage("echo two > a.txt"))!.output, /changed the checkout/);
 	const folder = join(dir, ".pi/worktrees/swarm-s1");
 	assert.deepEqual(readdirSync(folder), []);
