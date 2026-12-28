@@ -102,7 +102,7 @@ before(async () => {
 		},
 		context,
 	);
-	h.respond(Array.from({ length: 300 }, () => answer) as never);
+	h.respond(Array.from({ length: 1000 }, () => answer) as never);
 });
 after(async () => {
 	await h?.close(context);
@@ -168,7 +168,8 @@ const decide = (
 	asOwner((to, flow, ctx) => {
 		const { evidence, folder, commits, stages } = flow().changes.find(({ n }) => n === change)!;
 		const { commands = [], branch } = stages.find(({ name }) => name === stage)!;
-		const what = { folder, pushes: commits.at(-1)!.pushes, commands, ...(branch && { branch }) };
+		const { pushes, settings } = commits.at(-1)!;
+		const what = { folder, pushes, settings, commands, ...(branch && { branch }) };
 		const shown = { seen: evidence.at(-1)?.n ?? 0, ...what };
 		return to.decideStage({ change, stage, commit, ...shown, decision }, ctx);
 	});
@@ -454,7 +455,8 @@ it("goes through the Lane plugin for heavy commands where that is there, and onl
 
 /** Has a person accept workflow `name`. */
 async function accepted(name: string, stages: Stage[]) {
-	await main(`return await ${T}workflow(${JSON.stringify({ swarm, propose: { name, stages, why: "So" } })})`);
+	// Its answer has every change so far, and a long one is cut.
+	await main(`await ${T}workflow(${JSON.stringify({ swarm, propose: { name, stages, why: "So" } })})`);
 	await asOwner((to, _flow, ctx) => to.decideWorkflow({ name, version: 1, accept: true }, ctx));
 }
 /** A change under workflow `name` with a commit on the remote's main, in which `write` changed the files. */
@@ -599,5 +601,52 @@ it("says when a push may have failed for want of a sign-in only the repository's
 		git(dir, "config", "--unset", own);
 		git(dir, "config", "--unset-all", "remote.origin.pushurl");
 		writeFileSync(settings, before);
+	}
+});
+
+it("asks a person again when git settings changed after the approval, before a push and before a look", async () => {
+	const other = bare();
+	const ssh = join(remote, "ssh");
+	const sends = (to: string) => {
+		const git = (what: string) => `git-${what}*) exec git-${what} '${to}' ;;`;
+		const cases = [git("receive-pack"), git("upload-pack")].join("\n");
+		writeFileSync(ssh, `#!/bin/sh\nfor a; do last=$a; done\ncase "$last" in\n${cases}\nesac\n`, { mode: 0o755 });
+	};
+	const before = readFileSync(settings, "utf8");
+	const now = (n: number) => asOwner(async (_to, flow) => flow().changes.find((one) => one.n === n)!);
+	git(dir, "remote", "set-url", "--push", "origin", "ssh://git@approved.invalid/repo.git");
+	try {
+		sends(other);
+		await accepted("By ssh", [{ ...STAGES[3]!, branch: "main" }]);
+		const { n, sha } = await made("By ssh", () => {});
+		await decide(n, "Push", sha);
+		writeFileSync(settings, `${before}[core]\n\tsshCommand = ${ssh}\n`);
+		assert.match(await refused(stage(n, "Push", sha)), /git settings changed.*core\.sshcommand.*approves? /i);
+		assert.notEqual(git(other, "rev-parse", "main"), sha);
+		const one = await now(n);
+		assert.deepEqual([one.needs, one.settingsChanged], ["approval", ["core.sshcommand"]]);
+		assert.deepEqual(one.commits.at(-1)!.settings.odd, ["core.sshcommand"]);
+		assert.equal(JSON.stringify(one).includes(ssh), false);
+		// With what the person sees now it runs; it pushes nothing there, as the second look finds.
+		await decide(n, "Push", sha);
+		writeFileSync(ssh, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		assert.equal((await main<Done>(stage(n, "Push", sha))).result.pass, false);
+		await dropped(n);
+		// After a run that may have pushed, a look through other settings counts for nothing.
+		await accepted("Looks by ssh", [{ ...STAGES[3]!, commands: ["true"], branch: "main" }]);
+		const two = await made("Looks by ssh", () => {});
+		await decide(two.n, "Push", two.sha);
+		assert.match(await refused(stage(two.n, "Push", two.sha)), /couldn't be asked/);
+		git(dir, "push", "-q", other, `+${two.sha}:refs/heads/main`);
+		sends(other);
+		writeFileSync(settings, `${before}[core]\n\tsshCommand = "${ssh} "\n`);
+		assert.match(await refused(stage(two.n, "Push", two.sha)), /git settings changed.*core\.sshcommand/i);
+		assert.equal((await now(two.n)).arrived, undefined);
+		await assert.rejects(decide(two.n, "Push", two.sha, "arrived"));
+		await dropped(two.n);
+	} finally {
+		writeFileSync(settings, before);
+		git(dir, "config", "--unset-all", "remote.origin.pushurl");
+		rmSync(other, { recursive: true });
 	}
 });

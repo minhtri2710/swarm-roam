@@ -8,6 +8,7 @@ import {
 	type Commit,
 	type Evidence,
 	type Flow,
+	type GitSettings,
 	MAX_OPEN_CHANGES,
 	type Stage,
 	type Target,
@@ -130,10 +131,24 @@ export const blockers = (changes: readonly Change[], change: Change): number[] =
 export const targetOf = ({ folder, commits }: Change, { commands = [], branch }: Stage): Target => ({
 	...(branch === undefined ? {} : { branch }),
 	...{ folder, pushes: commits.at(-1)?.pushes ?? [], commands },
+	settings: commits.at(-1)?.settings ?? { id: "", keys: [], odd: [] },
 });
 export const sameTarget = (a: Target, b: Target) =>
-	JSON.stringify([a.folder, a.pushes, a.commands, a.branch]) ===
-	JSON.stringify([b.folder, b.pushes, b.commands, b.branch]);
+	JSON.stringify([a.folder, a.pushes, a.commands, a.branch, a.settings]) ===
+	JSON.stringify([b.folder, b.pushes, b.commands, b.branch, b.settings]);
+
+/** The keys of git settings that differ. None: only their order does. */
+export function changedKeys(a: GitSettings, b: GitSettings): string[] {
+	const idIn = ({ keys }: GitSettings, key: string) => keys.find((one) => one.key === key)?.id;
+	return [...new Set([...a.keys, ...b.keys].map(({ key }) => key))]
+		.filter((key) => idIn(a, key) !== idIn(b, key))
+		.sort();
+}
+/** `change` with `settings` as those found for its newest commit. */
+export const withSettings = (change: Change, settings: GitSettings): Change => ({
+	...change,
+	commits: change.commits.map((one, i, all) => (i === all.length - 1 ? { ...one, settings } : one)),
+});
 
 /** Whether stage `name` may do what can't be done twice: one that comes with the push or after it, or needs an approval. */
 export function acts(stages: readonly Stage[], name: string): boolean {

@@ -4,7 +4,7 @@ import { scryptSync } from "node:crypto";
 import { resolve } from "node:path/posix";
 import { BACKGROUND_CONTEXT, type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
-import type { Arrived, Push } from "../contract.ts";
+import type { Arrived, GitSettings, Push } from "../contract.ts";
 import { blanked } from "./secrets.ts";
 import { onlyWith, type Shell, settingsOf } from "./shell.ts";
 
@@ -86,13 +86,42 @@ const NEEDED =
 
 const SIGN_IN = /^(?:credential|http|ssh)\.|^core\.(?:sshcommand|askpass)$/i;
 
-/** One setting as git reads it from a file. Without a value it is a switch that is on. */
-function setting(key: string, value: string | undefined): string {
+/** One setting as git reads it from a file. */
+function setting([key, value]: Entry): string {
 	const [first, last] = [key.indexOf("."), key.lastIndexOf(".")];
 	const escaped = (text: string) => text.replace(/[\\"]/g, "\\$&");
 	const section = `${key.slice(0, first)}${first === last ? "" : ` "${escaped(key.slice(first + 1, last))}"`}`;
 	const text = value === undefined ? "" : ` = "${escaped(value).replaceAll("\n", "\\n")}"`;
 	return `[${section}]\n\t${key.slice(last + 1)}${text}\n`;
+}
+
+/** One git setting as read. Without a value it is a switch that is on. */
+type Entry = readonly [key: string, value: string | undefined];
+
+const entryOf = (text: string): Entry => {
+	const end = text.indexOf("\n");
+	return end === -1 ? [text, undefined] : [text.slice(0, end), text.slice(end + 1)];
+};
+
+/** Whether a setting can send git to another place than its address says, or run a program. */
+const isOdd = ([key, value]: Entry) =>
+	/^core\.(?:sshcommand|gitproxy|askpass)$|^http\.(?:.*\.)?(?:proxy|curloptresolve|sslcainfo|sslcapath)$/i.test(key) ||
+	(/^http\.(?:.*\.)?sslverify$/i.test(key) && /^(?:false|no|off|0*|)$/i.test(value ?? "true")) ||
+	(/^credential\.(?:.*\.)?helper$/i.test(key) && /^\s*[!/~]/.test(value ?? ""));
+
+/** Keys without the address in the middle, which can have a sign-in in it. */
+const nameOf = (key: string) => `${key.slice(0, key.indexOf("."))}${key.slice(key.lastIndexOf("."))}`;
+
+/** `entries` as they are kept: no value, only whether it is the same. */
+function settingsId(entries: readonly Entry[], sha: string): GitSettings {
+	const names = [...new Set(entries.map(([key]) => nameOf(key)))].sort();
+	const id = (all: readonly Entry[]) => idOf(JSON.stringify(all.map(([key, value]) => [key, value ?? null])), sha);
+	const odd = new Set(entries.filter(isOdd).map(([key]) => nameOf(key)));
+	return {
+		id: id(entries),
+		keys: names.map((key) => ({ key, id: id(entries.filter((one) => nameOf(one[0]) === key)) })),
+		odd: names.filter((name) => odd.has(name)),
+	};
 }
 
 /** Prints the first file here that isn't what the index has, byte for byte. */
@@ -183,31 +212,37 @@ export class Repo {
 		dir: string,
 		settings: string,
 		args: readonly string[],
-		{ script = 'exec git "$@"', raw = false, timeout = GIT_TIMEOUT_S } = {},
+		{ script = 'exec git "$@"', raw = false, trim = true, timeout = GIT_TIMEOUT_S } = {},
 	): Promise<string> {
 		// The empty tree, which git knows by itself: attributes are read from there.
 		const none = raw ? 'export GIT_ATTR_SOURCE="$(git hash-object -t tree /dev/null)"\n' : "";
 		const command = ["/bin/sh", "-c", `${onlyWith(settings)}${none}${script}`, "git", ...args];
 		const { code, stdout, all } = await run(this.env, command, dir, timeout, this.context);
 		if (code !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${blanked(all.trim()).slice(-OUTPUT_TAIL)}`);
-		return stdout.trim();
+		return trim ? stdout.trim() : stdout;
 	}
 
 	/** The person's settings that hold in this repository and a stage needs, as they are now. */
-	private async settings(): Promise<string> {
+	private async settings(): Promise<Entry[]> {
 		const { code, stdout } = await this.ran(this.main, ["config", "--null", "--list", "--show-scope"]);
 		// Not what git said: it may have a secret in it.
 		if (code !== 0) throw new Error("Your git settings can't be read: git config --list fails");
 		const fields = stdout.split("\0");
-		let text = "";
+		const entries: Entry[] = [];
 		for (let i = 0; i + 1 < fields.length; i += 2) {
-			const [scope, one] = [fields[i]!, fields[i + 1]!];
-			const end = one.indexOf("\n");
-			const key = end === -1 ? one : one.slice(0, end);
-			if (scope === "local" || scope === "worktree" || !NEEDED.test(key)) continue;
-			text += setting(key, end === -1 ? undefined : one.slice(end + 1));
+			const [scope, entry] = [fields[i]!, entryOf(fields[i + 1]!)];
+			if (scope !== "local" && scope !== "worktree" && NEEDED.test(entry[0])) entries.push(entry);
 		}
-		return text;
+		return entries;
+	}
+
+	/** The settings a stage of commit `sha` would get now. `gitDir`: those that stage's own copy has. */
+	async settingsOf(sha: string, gitDir?: string): Promise<GitSettings> {
+		if (gitDir === undefined) return settingsId(await this.settings(), sha);
+		const [file, path] = [settingsOf(gitDir), gitDir.slice(0, -"/.git".length)];
+		const args = ["config", "--null", "--list", "--file", file];
+		const all = await this.frozen(path, "/dev/null", args, { trim: false });
+		return settingsId(all.split("\0").slice(0, -1).map(entryOf), sha);
 	}
 
 	/** The names of settings for signing in that only this repository has, so no stage does. Not whole: one can hold a password. */
@@ -217,7 +252,7 @@ export class Repo {
 		const own = fields.filter(
 			(key, i) => i % 2 === 1 && /^(?:local|worktree)$/.test(fields[i - 1]!) && SIGN_IN.test(key),
 		);
-		return [...new Set(own.map((key) => `${key.slice(0, key.indexOf("."))}${key.slice(key.lastIndexOf("."))}`))];
+		return [...new Set(own.map(nameOf))];
 	}
 
 	/** Where a push to origin from `dir` goes, as git resolves it. */
@@ -468,7 +503,7 @@ export class Repo {
 		const git = (...args: string[]) => this.frozen(path, settings, args);
 		await this.frozen(this.main, "/dev/null", ["init", "-q", "--template=", `--object-format=${format}`, path]);
 		// Empty first: a setting can be a password, which nobody else on the machine may read.
-		for (const text of ["", await this.settings()]) {
+		for (const text of ["", (await this.settings()).map(setting).join("")]) {
 			const wrote = await this.env.writeFile(settings, text, this.context);
 			if (!wrote.ok) throw wrote.error;
 			await run(this.env, ["chmod", "600", settings], path, GIT_TIMEOUT_S, this.context);

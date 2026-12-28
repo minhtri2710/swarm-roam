@@ -27,6 +27,7 @@ import {
 	Evidence,
 	type FlowView,
 	FOLDER,
+	type GitSettings,
 	PROPOSAL,
 	Run,
 	type RunRow,
@@ -149,6 +150,7 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 		const sha = await (own?.main === repo.main ? own : repo).commit(name);
 		return {
 			...{ sha, lines: await repo.lines(sha), pushes: await repo.pushes(sha) },
+			settings: await repo.settingsOf(sha),
 			contains: await repo.contained(sha, others),
 		};
 	};
@@ -286,6 +288,8 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								throw new Error(
 									"A push would go to another address now than when the commit was submitted: put that back",
 								);
+							const settings = await repo.settingsOf(commit, gitDir);
+							await work(swarm, context, (to, ctx) => to.mayLook({ doing, settings }, ctx));
 							arrived = await repo.arrived(gitDir, commit, branch);
 						};
 						await repo.check(shortId(swarm), commit, [], none, true, look);
@@ -306,12 +310,14 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 							});
 							// Before each command: one that ran may have changed where a push goes.
 							let arrived: Arrived | undefined;
+							let settings: GitSettings | undefined;
 							const failed = await repo.check(
 								shortId(swarm),
 								commit,
 								commands,
 								async (command, at, gitDir) => {
-									const now = { folder, pushes: await repo.pushes(commit, gitDir), commands };
+									settings = await repo.settingsOf(commit, gitDir);
+									const now = { folder, pushes: await repo.pushes(commit, gitDir), settings, commands };
 									const target = { ...now, ...(branch === undefined ? {} : { branch }) };
 									await work(swarm, held, (to, ctx) => to.begin({ run, doing, target }, ctx));
 									return shell(command, at, gitDir).catch(async (error) => {
@@ -323,7 +329,8 @@ export function stageTools(session: () => SessionId, callerOf: (api: ToolExecuti
 								async (gitDir) => {
 									if (branch === undefined) return;
 									// The last command may have changed them.
-									const same = JSON.stringify(await repo.pushes(commit, gitDir)) === JSON.stringify(pushes);
+									const found = [await repo.pushes(commit, gitDir), await repo.settingsOf(commit, gitDir)];
+									const same = JSON.stringify(found) === JSON.stringify([pushes, settings]);
 									arrived = same
 										? await repo.arrived(gitDir, commit, branch)
 										: pushes.map(() => "unknown" as const);

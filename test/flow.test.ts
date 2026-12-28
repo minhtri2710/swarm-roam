@@ -87,7 +87,10 @@ const CONVERSATIONS = ["", "coordinator", "ann", "vera"];
 const caller = (name: string) => ({ name, conversation: String(CONVERSATIONS.indexOf(name)) as never });
 const said = () => [...heard.values()].filter((text) => !text.startsWith("Approved:"));
 
-const ORIGIN = { pushes: [{ address: "https://example.com/repo", id: "r" }] };
+const ORIGIN = {
+	pushes: [{ address: "https://example.com/repo", id: "r" }],
+	settings: { id: "s", keys: [{ key: "http.proxy", id: "p" }], odd: ["http.proxy"] },
+};
 const flowOf = (swarm: SwarmId) => agents(swarm, async (work) => work.flow.value);
 const propose = (swarm: SwarmId, name = "Release", stages = STAGES) =>
 	agents(swarm, (work, ctx) => work.propose({ name, stages, why: "So", by: "coordinator" }, ctx));
@@ -130,6 +133,7 @@ const lastSeen = async (swarm: SwarmId) => {
 	return {
 		...{ seen: evidence.at(-1)?.n ?? 0, folder },
 		...{ pushes: commits.at(-1)?.pushes ?? [], commands: stages[at]!.commands ?? [] },
+		settings: commits.at(-1)?.settings ?? ORIGIN.settings,
 	};
 };
 const TARGET = { folder: "/repo", ...ORIGIN, commands: ["git push"] };
@@ -345,8 +349,8 @@ it("counts failed commits for the swarm: dropping a change after each leads to a
 		),
 	);
 	assert.equal(await needs(2), "decision");
-	const { evidence, folder, commits } = (await flowOf(swarm)).changes.find(({ n }) => n === 2)!;
-	const shown = { seen: evidence.at(-1)!.n, folder, pushes: commits.at(-1)!.pushes, commands: [] };
+	const { evidence, folder } = (await flowOf(swarm)).changes.find(({ n }) => n === 2)!;
+	const shown = { seen: evidence.at(-1)!.n, folder, ...ORIGIN, commands: [] };
 	await as(boss, swarm, (decide, ctx) =>
 		decide.decideStage({ change: 2, stage: "Self-check", commit: "c2", ...shown, decision: "goOn" }, ctx),
 	);
@@ -818,4 +822,37 @@ it("passes a push that names its branch only once every address has the commit, 
 	await decided("arrived");
 	assert.match(said().at(-1)!, /found the commit where it was pushed.*nothing runs again/);
 	assert.equal((await now()).status, "done");
+});
+
+it("takes an approval for the git settings it was given on only, and names what changed", async () => {
+	const swarm = await pushing("Settings");
+	const doing = { ...PUSH(), caller: caller("ann") };
+	const other = {
+		id: "t",
+		keys: [
+			{ key: "http.proxy", id: "q" },
+			{ key: "user.name", id: "n" },
+		],
+		odd: ["http.proxy"],
+	};
+	const approve = async () => {
+		const approval = { ...PUSH(), ...(await lastSeen(swarm)), decision: "approved" as const };
+		await as(boss, swarm, (decide, ctx) => decide.decideStage(approval, ctx));
+	};
+	const begin = (settings: typeof other, run = "r1") =>
+		agents(swarm, (work, ctx) => work.begin({ run, doing, target: { ...TARGET, settings } }, ctx));
+	const look = (settings: typeof other) => agents(swarm, (work, ctx) => work.mayLook({ doing, settings }, ctx));
+	const now = async () => {
+		const { needs, settingsChanged, mayHaveRun = false } = (await flowOf(swarm)).changes[0]!;
+		return [needs, settingsChanged?.join(), mayHaveRun];
+	};
+	await approve();
+	await assert.rejects(begin(other), /git settings changed.*http\.proxy, user\.name/);
+	assert.deepEqual(await now(), ["approval", "http.proxy,user.name", false]);
+	await approve();
+	await begin(other);
+	assert.deepEqual(await now(), ["approval", undefined, true]);
+	await look(other);
+	await assert.rejects(look(ORIGIN.settings), /git settings changed/);
+	assert.deepEqual(await now(), ["approval", "http.proxy,user.name", true]);
 });

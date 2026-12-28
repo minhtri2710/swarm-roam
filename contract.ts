@@ -178,10 +178,17 @@ export type Workflow = Static<typeof Workflow>;
 export const Push = obj({ address: str(), id: str() });
 export type Push = Static<typeof Push>;
 const Pushes = arr(Push, { max: 20 });
-/** `lines`: how many it changes against the remote's main branch; `pushes`: where a push to origin went then. */
+/**
+ * The person's git settings a stage's git gets: hashes of all and of those with one key, whose values can be passwords, and
+ * the keys that can send git elsewhere or run a program (`odd`).
+ */
+export const GitSettings = obj({ id: str(), keys: arr(obj({ key: str(), id: str() })), odd: arr(str()) });
+export type GitSettings = Static<typeof GitSettings>;
+/** `lines`: how many it changes against the remote's main branch; `pushes`: where a push to origin went then; `settings`: as last found. */
 export const Commit = obj({
 	...{ sha: str(), by: str(), conversation: ConversationKey, at: int(), lines: int() },
 	pushes: Pushes,
+	settings: GitSettings,
 });
 export type Commit = Static<typeof Commit>;
 
@@ -211,7 +218,10 @@ export const Answer = obj({
 export type Answer = Static<typeof Answer>;
 
 /** What a stage's commands run on: the change's repository, where a push from it goes, and the commands. */
-const TARGET = { folder: FOLDER, pushes: Pushes, commands: arr(str()), branch: opt(str()) };
+const TARGET = {
+	...{ folder: FOLDER, pushes: Pushes, settings: GitSettings },
+	...{ commands: arr(str()), branch: opt(str()) },
+};
 /** Whether each push address has the commit, in their order; `unknown`: it could not be asked. */
 const Arrived = arr(oneOf("there", "missing", "unknown"), { max: 20 });
 export type Arrived = Static<typeof Arrived>;
@@ -248,7 +258,7 @@ const NOTICES = arr(obj({ id: str(), text: str() }));
 export const Flow = obj({
 	changes: arr(Change),
 	evidence: arr(Evidence),
-	begun: arr(obj({ run: RunId, ...DOING, by: str(), n: int(), arrived: opt(Look) })),
+	begun: arr(obj({ run: RunId, ...DOING, by: str(), n: int(), target: Target, arrived: opt(Look) })),
 	notices: NOTICES,
 	/** The number of the last evidence when a person last stopped the swarm: approvals up to it no longer count. */
 	stopped: opt(int()),
@@ -271,6 +281,8 @@ export const ChangeView = obj({
 	mayHaveRun: opt(bool()),
 	/** What the last look at the push addresses found then. */
 	arrived: opt(Look),
+	/** It waits for an approval once more, as these git settings changed; none named: only their order. */
+	settingsChanged: opt(arr(str())),
 	blockers: arr(int()),
 	run: opt(RunRow),
 });
@@ -380,6 +392,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 					obj({
 						...{ change: int(), sha: str(), lines: int(), by: By, conversation: ConversationKey },
 						pushes: Pushes,
+						settings: GitSettings,
 						/** Which commits of the swarm's other open changes it is built on. */
 						contains: arr(str()),
 					}),
@@ -394,6 +407,8 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				begin: method(obj({ run: RunId, doing: Doing, target: Target })),
 				/** The result of a run that `begin` allowed. `arrived`: for a pass of a stage with a branch. */
 				ran: method(obj({ run: RunId, result: Ran, arrived: opt(Arrived) })),
+				/** Before such a look: refuses one through other git settings than the stage ran with. */
+				mayLook: method(obj({ doing: Doing, settings: GitSettings })),
 				/** A new look, for a stage that may have run. */
 				looked: method(obj({ doing: Doing, arrived: Arrived })),
 				/** That run ended without one; `began`: false where none of its commands can have started. */
@@ -425,6 +440,7 @@ export const SwarmKind = SwarmKindV4.evolve((e) =>
 				"ready",
 				"begin",
 				"ran",
+				"mayLook",
 				"looked",
 				"cut",
 			],

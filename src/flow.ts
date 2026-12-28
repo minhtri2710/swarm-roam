@@ -23,6 +23,7 @@ import {
 	type Evidence,
 	Flow,
 	type FlowView,
+	type GitSettings,
 	type RunRow,
 	SettingsKind,
 	type SwarmId,
@@ -37,6 +38,7 @@ import {
 	accepted,
 	acts,
 	blockers,
+	changedKeys,
 	changeOf,
 	checkStages,
 	failedElsewhere,
@@ -52,6 +54,7 @@ import {
 	submitted,
 	targetOf,
 	waiting,
+	withSettings,
 } from "./changes.ts";
 import { decidedText, droppedText, workflowText } from "./prompts.ts";
 import { ruled } from "./ruled.ts";
@@ -94,6 +97,12 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 				? standing(changes, change, stages, evidence, flow.stopped, lostOf(flow, swarm, runs), inARow)
 				: undefined;
 		const run = runs.find((one) => one.swarm === swarm && one.change === change.n);
+		const newest = change.commits.at(-1);
+		const approved = evidence.findLast(
+			({ kind, commit, stage }) => kind === "approved" && commit === newest?.sha && stage === now?.stage.name,
+		);
+		const before = approved?.target?.settings ?? now?.cut?.target.settings;
+		const other = now?.needs === "approval" && before !== undefined && before.id !== newest!.settings.id;
 		return {
 			...change,
 			stages,
@@ -102,6 +111,7 @@ function viewOf(swarm: string, flow: Flow, workflows: readonly Workflow[], runs:
 			...(now === undefined ? {} : { at: now.at, needs: now.needs }),
 			...(now?.mayHaveRun ? { mayHaveRun: true } : {}),
 			...(now?.mayHaveRun && now.cut?.arrived ? { arrived: now.cut.arrived } : {}),
+			...(other ? { settingsChanged: changedKeys(before, newest!.settings) } : {}),
 			...(run === undefined ? {} : { run }),
 		};
 	};
@@ -254,6 +264,23 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 			throw new Error("Say of each push address whether the commit is there");
 		return arrived;
 	};
+	/** The change whose stage `doing` may have run and waits for a look, and that run. */
+	const looksAt = (next: Flow, doing: Doing) => {
+		unfinished();
+		const one = changeOf(next.changes, doing.change);
+		const now = standingOf(next, one);
+		if (!now?.mayHaveRun || now.stage.name !== doing.stage || one.commits.at(-1)!.sha !== doing.commit)
+			throw new Error(`Change ${one.n} doesn't wait for a look at stage ${doing.stage}`);
+		return { one, begun: next.begun.find(({ run }) => run === now.cut!.run)! };
+	};
+	/** Refuses what would go through other git settings than a person approved. The change says so by then. */
+	const otherSettings = (changed: string[] | undefined) => {
+		if (changed === undefined) return;
+		throw invalid(
+			"args",
+			`Nothing ran: the git settings changed since the approval (${changed.join(", ") || "their order"}). On the board a person approves it anew, or puts them back: end your turn`,
+		);
+	};
 	const drop = (next: Flow, n: number) => {
 		unfinished();
 		put(next, { ...changeOf(next.changes, n), status: "dropped" });
@@ -309,8 +336,20 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				ctx: Call,
 			) => {
 				const by = await mayDecideHere(ctx);
-				const { change: n, stage, commit, seen, folder, pushes, commands, branch, decision: kind, note } = args;
-				const target = { folder, pushes, commands, ...(branch === undefined ? {} : { branch }) };
+				const {
+					change: n,
+					stage,
+					commit,
+					seen,
+					folder,
+					pushes,
+					settings,
+					commands,
+					branch,
+					decision: kind,
+					note,
+				} = args;
+				const target = { folder, pushes, settings, commands, ...(branch === undefined ? {} : { branch }) };
 				await telling((next) => {
 					unfinished();
 					const one = changeOf(next.changes, n);
@@ -423,12 +462,19 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 				return null;
 			},
 			begin: async ({ run, doing, target }: { run: string; doing: Doing; target: Target }, ctx: Call) => {
-				await change((next) => {
+				const changed = await change((next) => {
 					const stage = commands(next, doing, run);
-					if (!sameTarget(target, targetOf(changeOf(next.changes, doing.change), stage)))
+					const { settings } = target;
+					const known = targetOf(changeOf(next.changes, doing.change), stage);
+					if (!sameTarget({ ...target, settings: known.settings }, known))
 						throw new Error(
 							`Change ${doing.change} would push to ${target.pushes.map(({ address }) => address).join(", ")} now, or with another sign-in, not as when its commit was submitted: put that back, or make a new commit, an empty one will do`,
 						);
+					if (settings.id !== known.settings.id) {
+						put(next, withSettings(changeOf(next.changes, doing.change), settings));
+						if (standingOf(next, changeOf(next.changes, doing.change), run)?.needs !== "stage")
+							return changedKeys(known.settings, settings);
+					}
 					const { caller, ...what } = doing;
 					// Those left of runs that were cut off give no result any more.
 					const one = changeOf(next.changes, doing.change);
@@ -437,9 +483,22 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 						(begun.stage === doing.stage && begun.commit === doing.commit && sameWork(next.changes, one, begun));
 					next.begun = [
 						...next.begun.filter((begun) => !same(begun)),
-						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0 },
+						{ run, ...what, by: caller.name, n: next.evidence.at(-1)?.n ?? 0, target },
 					];
+					return undefined;
 				}, ctx);
+				otherSettings(changed);
+				return null;
+			},
+			mayLook: async ({ doing, settings }: { doing: Doing; settings: GitSettings }, ctx: Call) => {
+				const changed = await change((next) => {
+					const { one, begun } = looksAt(next, doing);
+					put(next, withSettings(one, settings));
+					if (settings.id === begun.target.settings.id) return undefined;
+					delete begun.arrived;
+					return changedKeys(begun.target.settings, settings);
+				}, ctx);
+				otherSettings(changed);
 				return null;
 			},
 			ran: async (
@@ -469,23 +528,15 @@ export function flowOf({ self, thing, workspace, swarm, mayDecideHere, tell }: A
 						}
 					}
 					next.begun = next.begun.filter((one) => one !== begun);
-					const { run: _, n: __, arrived: ___, ...what } = begun;
-					add(next, { ...what, kind: "result", ...result });
+					const { change: n, stage, commit, by } = begun;
+					add(next, { change: n, stage, commit, by, kind: "result", ...result });
 				}, ctx);
 				return null;
 			},
 			looked: async ({ doing, arrived }: { doing: Doing; arrived: Arrived }, ctx: Call) => {
 				await change((next) => {
-					unfinished();
-					const one = changeOf(next.changes, doing.change);
-					const now = standingOf(next, one);
-					if (!now?.mayHaveRun || now.stage.name !== doing.stage || one.commits.at(-1)!.sha !== doing.commit)
-						throw new Error(`Change ${one.n} doesn't wait for a look at stage ${doing.stage}`);
-					const run = now.cut!.run;
-					next.begun.find((begun) => begun.run === run)!.arrived = {
-						at: Date.now(),
-						states: lookOf(one, arrived),
-					};
+					const { one, begun } = looksAt(next, doing);
+					begun.arrived = { at: Date.now(), states: lookOf(one, arrived) };
 				}, ctx);
 				return null;
 			},
