@@ -130,6 +130,85 @@ const PlanV3 = obj({ goal: Goal, members: arr(obj(PLAN_MEMBER_V3), { min: 1, max
 export const Plan = obj({ goal: Goal, members: arr(PlanMember, { min: 1, max: MAX_MEMBERS }) });
 export type Plan = Static<typeof Plan>;
 
+export const MAX_OPEN_CHANGES = 5;
+
+/**
+ * A step every change goes through: a checklist (`items`) or `commands`. `waits`: not before the changes it comes after
+ * are done. `approval`: a person approves the commit first. `onFail`: whether the same commit may try again.
+ */
+export const Stage = obj({
+	name: str({ min: 1, max: 60 }),
+	by: oneOf("maker", "judge", "coordinator", "anyone"),
+	items: opt(arr(str({ min: 1, max: 300 }), { min: 1, max: 20 })),
+	commands: opt(arr(str({ min: 1, max: 2_000 }), { min: 1, max: 8 })),
+	/** Only one such stage runs at a time on this Pi. */
+	heavy: opt(bool()),
+	/** For each command. */
+	minutes: opt(int({ min: 1, max: 120 })),
+	waits: opt(bool()),
+	approval: opt(bool()),
+	onFail: oneOf("fix", "retry"),
+});
+export type Stage = Static<typeof Stage>;
+
+export const Workflow = obj({
+	name: str({ min: 1, max: 60 }),
+	version: int({ min: 1 }),
+	stages: arr(Stage, { min: 1, max: 12 }),
+	/** Why it is proposed. */
+	why: str({ max: 2_000 }),
+	status: oneOf("proposed", "accepted", "declined", "replaced"),
+	proposedBy: str(),
+	proposedAt: int(),
+	decidedBy: opt(str()),
+	decidedAt: opt(int()),
+});
+export type Workflow = Static<typeof Workflow>;
+
+/** `lines`: how many it changes against the remote's main branch. */
+export const Commit = obj({ sha: str(), by: str(), conversation: ConversationKey, at: int(), lines: int() });
+export type Commit = Static<typeof Commit>;
+
+/** `after`: the changes that must be done first; `version`: of the workflow it began with, and keeps. */
+export const Change = obj({
+	n: int(),
+	title: str({ min: 1, max: 200 }),
+	folder: str({ min: 1, max: 4_000 }),
+	workflow: str(),
+	version: int(),
+	after: arr(int()),
+	commits: arr(Commit),
+	status: oneOf("open", "done", "dropped"),
+});
+export type Change = Static<typeof Change>;
+
+export const Answer = obj({
+	item: str({ min: 1, max: 300 }),
+	answer: oneOf("pass", "fail", "n/a"),
+	note: opt(str({ max: 2_000 })),
+});
+export type Answer = Static<typeof Answer>;
+
+/**
+ * What was said or found of one commit at one stage. `approved`, `sentBack` and `goOn` (try again after two failed
+ * commits) are a person's; `n` numbers a change's evidence.
+ */
+export const Evidence = obj({
+	n: int(),
+	commit: str(),
+	stage: str(),
+	kind: oneOf("result", "approved", "sentBack", "goOn"),
+	pass: bool(),
+	by: str(),
+	at: int(),
+	note: opt(str({ max: 4_000 })),
+	answers: opt(arr(Answer)),
+	command: opt(str()),
+	exitCode: opt(union([int(), nul()])),
+	output: opt(str()),
+});
+export type Evidence = Static<typeof Evidence>;
+
 const By = str({ min: 1, max: 200 });
 export const Judged = obj({ unproven: opt(str()), notice: opt(str()) });
 

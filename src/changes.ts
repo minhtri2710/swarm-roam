@@ -1,0 +1,229 @@
+// The rules of changes and of the workflow they go through: pure functions. Where a change stands is not stored: it is at
+// the first stage without a pass for its newest commit, so a new commit leaves old evidence and approvals behind.
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type Answer,
+	type Change,
+	COORDINATOR,
+	type Commit,
+	type Evidence,
+	MAX_OPEN_CHANGES,
+	type Stage,
+	type Workflow,
+} from "../contract.ts";
+
+/** `verifier`: whether the approved plan has it as one. */
+export type Caller = { readonly name: string; readonly conversation: ConversationKey; readonly verifier: boolean };
+
+/**
+ * `commit`: none yet. `fix`: a new one. `decision`: a person's, after two failed commits. `changes`: those it comes
+ * after. `approval`: a person's. `stage`: whoever does the stage.
+ */
+export type Need = "commit" | "fix" | "decision" | "changes" | "approval" | "stage";
+export type Standing = { readonly at: number; readonly stage: Stage; readonly needs: Need };
+
+const isOpen = ({ status }: Change) => status === "open";
+const short = (sha: string) => sha.slice(0, 7);
+
+/** Refuses stages that could never be passed, or that would leave out a rule without saying so. */
+export function checkStages(stages: readonly Stage[]): void {
+	const names = new Set<string>();
+	for (const { name, items, commands, heavy, minutes } of stages) {
+		if (names.has(name)) throw new Error(`Stage ${name} is named twice`);
+		names.add(name);
+		if ((items === undefined) === (commands === undefined))
+			throw new Error(`Stage ${name} needs either items or commands`);
+		if (items !== undefined && new Set(items).size < items.length) throw new Error(`Stage ${name} has an item twice`);
+		if (commands === undefined && (heavy || minutes !== undefined))
+			throw new Error(`Stage ${name} runs no commands, so heavy and minutes say nothing`);
+	}
+	if (!stages.some(({ waits }) => waits))
+		throw new Error("One stage needs waits: true, the one no change may enter before those it comes after are done");
+}
+
+/** The newest accepted version of workflow `name`, which may be left out while there is only one. */
+export function accepted(workflows: readonly Workflow[], name?: string): Workflow {
+	const all = workflows.filter(({ status }) => status === "accepted");
+	const names = [...new Set(all.map((one) => one.name))];
+	if (names.length === 0) throw new Error("No workflow is accepted yet: propose one, and a person accepts it");
+	const chosen = name ?? names[0]!;
+	if (!names.includes(chosen) || (name === undefined && names.length > 1))
+		throw new Error(`Name one of the accepted workflows: ${names.join(", ")}`);
+	return all.filter((one) => one.name === chosen).reduce((a, b) => (b.version > a.version ? b : a));
+}
+
+export function changeOf(changes: readonly Change[], n: number): Change {
+	const found = changes.find((change) => change.n === n);
+	if (found === undefined) throw new Error(`No change ${n}`);
+	if (!isOpen(found)) throw new Error(`Change ${n} is ${found.status}`);
+	return found;
+}
+
+/** All changes `change` comes after, directly or through another. */
+function before(changes: readonly Change[], { after }: Change): Set<number> {
+	const found = new Set<number>();
+	const visit = (n: number) => {
+		if (found.has(n)) return;
+		found.add(n);
+		for (const next of changes.find((change) => change.n === n)?.after ?? []) visit(next);
+	};
+	after.forEach(visit);
+	return found;
+}
+
+function checkAfter(changes: readonly Change[], change: Change): void {
+	for (const n of change.after) {
+		const other = changes.find((one) => one.n === n);
+		if (other === undefined) throw new Error(`No change ${n} to wait for`);
+		if (other.status === "dropped") throw new Error(`Change ${n} was dropped, so nothing can wait for it`);
+	}
+	if (before(changes, change).has(change.n))
+		throw new Error(`Changes wait for each other in a circle, through ${change.n}`);
+}
+
+/** A new change, which begins without a commit. */
+export function opened(
+	changes: readonly Change[],
+	{ title, folder, after }: Pick<Change, "title" | "folder" | "after">,
+	{ name, version }: Workflow,
+): Change {
+	if (changes.filter(isOpen).length >= MAX_OPEN_CHANGES)
+		throw new Error(`${MAX_OPEN_CHANGES} changes are open, the most a swarm may have: finish or drop one first`);
+	const n = Math.max(0, ...changes.map((change) => change.n)) + 1;
+	const change: Change = {
+		...{ n, title, folder, workflow: name, version },
+		...{ after: [...new Set(after)], commits: [], status: "open" },
+	};
+	checkAfter(changes, change);
+	return change;
+}
+
+/** Change `n` waiting for `after` instead of what it waited for. */
+export function waiting(changes: readonly Change[], n: number, after: readonly number[]): Change {
+	const change = { ...changeOf(changes, n), after: [...new Set(after)] };
+	checkAfter(changes, change);
+	return change;
+}
+
+/** The changes `change` waits for that aren't done. A dropped one counts until the wait is taken away. */
+export const blockers = (changes: readonly Change[], change: Change): number[] =>
+	change.after.filter((n) => changes.find((other) => other.n === n)?.status !== "done");
+
+/** Where open change `change` stands; undefined: every stage passed. */
+export function standing(
+	changes: readonly Change[],
+	change: Change,
+	stages: readonly Stage[],
+	evidence: readonly Evidence[],
+): Standing | undefined {
+	const commit = change.commits.at(-1)?.sha;
+	if (commit === undefined) return { at: 0, stage: stages[0]!, needs: "commit" };
+	const of = (name: string) => evidence.filter((one) => one.commit === commit && one.stage === name);
+	const at = stages.findIndex(({ name }) => !of(name).some(({ kind, pass }) => kind === "result" && pass));
+	if (at === -1) return undefined;
+	const stage = stages[at]!;
+	const here = of(stage.name);
+	const fixes = (one: Evidence) =>
+		one.kind === "result" && !one.pass && stages.find(({ name }) => name === one.stage)?.onFail === "fix";
+	const needs = (): Need => {
+		if (here.some(({ kind }) => kind === "sentBack")) return "fix";
+		if (here.some(fixes)) {
+			const since = Math.max(0, ...evidence.filter(({ kind }) => kind === "goOn").map(({ n }) => n));
+			const failed = new Set(evidence.filter((one) => one.n > since && fixes(one)).map((one) => one.commit));
+			return failed.size < 2 ? "fix" : "decision";
+		}
+		if (stage.waits && blockers(changes, change).length > 0) return "changes";
+		if (stage.approval && !here.some(({ kind }) => kind === "approved")) return "approval";
+		return "stage";
+	};
+	return { at, stage, needs: needs() };
+}
+
+/** `change` with `commit` as its newest. */
+export function submitted(change: Change, commit: Commit, now: Standing | undefined): Change {
+	// One given before would bring its approval back.
+	if (change.commits.some(({ sha }) => sha === commit.sha))
+		throw new Error(`Commit ${short(commit.sha)} was submitted before: make a new one`);
+	if (now?.needs === "decision")
+		throw new Error(`Two commits of change ${change.n} failed: a person decides on the board whether it goes on`);
+	return { ...change, commits: [...change.commits, commit] };
+}
+
+const NEEDS: Record<Exclude<Need, "stage">, string> = {
+	commit: "has no commit yet: submit one",
+	fix: "needs a new commit",
+	decision: "waits for a person to decide, after two failed commits",
+	changes: "waits for other changes",
+	approval: "waits for a person's approval",
+};
+
+/** The commit someone names must be the one the change is at. */
+function sameCommit({ n, commits }: Change, commit: string): void {
+	const newest = commits.at(-1)?.sha;
+	if (newest !== undefined && newest !== commit)
+		throw new Error(`Change ${n} is at ${short(newest)} now, not at ${short(commit)}`);
+}
+
+/** Refuses `caller` to do stage `name` of `change` at `commit`, unless it is that stage's turn and theirs. */
+export function mayDo(change: Change, now: Standing | undefined, name: string, commit: string, caller: Caller): Stage {
+	const { n, commits } = change;
+	sameCommit(change, commit);
+	if (now === undefined) throw new Error(`Change ${n} passed every stage`);
+	const { stage, needs } = now;
+	if (stage.name !== name) throw new Error(`Change ${n} is at stage ${stage.name}, not at ${name}`);
+	if (needs !== "stage") throw new Error(`Change ${n} ${NEEDS[needs]}`);
+	const own = (one: Commit) => one.conversation === caller.conversation || one.by === caller.name;
+	if (stage.by === "maker" && commits.at(-1)!.conversation !== caller.conversation)
+		throw new Error(`Stage ${name} is for ${commits.at(-1)!.by}, who submitted the commit`);
+	if (stage.by === "judge" && !caller.verifier)
+		throw new Error(`Stage ${name} is for a verifier of the approved plan`);
+	if (stage.by === "judge" && commits.some(own))
+		throw new Error(`${caller.name} submitted a commit of change ${n}, so another verifier must judge it`);
+	if (stage.by === "coordinator" && caller.name !== COORDINATOR)
+		throw new Error(`Stage ${name} is for the coordinator`);
+	return stage;
+}
+
+/** Whether `answers` pass `stage`. Refuses any that leave an item out, or don't say why one failed or doesn't apply. */
+export function passes({ name, items }: Stage, answers: readonly Answer[]): boolean {
+	if (items === undefined) throw new Error(`Stage ${name} has commands to run, no items to answer`);
+	for (const item of items)
+		if (answers.filter((one) => one.item === item).length !== 1)
+			throw new Error(`Answer each item of stage ${name} once, in its own words: ${item}`);
+	const stray = answers.find(({ item }) => !items.includes(item));
+	if (stray !== undefined) throw new Error(`Stage ${name} has no item ${stray.item}`);
+	const bare = answers.find(({ answer, note }) => answer !== "pass" && !note?.trim());
+	if (bare !== undefined) throw new Error(`Say in note why it is ${bare.answer}: ${bare.item}`);
+	return answers.every(({ answer }) => answer !== "fail");
+}
+
+/** Refuses a person's word on `commit` where the change doesn't wait for it: they saw another commit or stage. */
+export function mayDecide(
+	change: Change,
+	now: Standing | undefined,
+	name: string,
+	commit: string,
+	kind: "approved" | "sentBack" | "goOn",
+): void {
+	sameCommit(change, commit);
+	if (now?.stage.name !== name || now.needs !== (kind === "goOn" ? "decision" : "approval"))
+		throw new Error(`Change ${change.n} doesn't wait for that at stage ${name}`);
+}
+
+/** The open changes in the order they go: those others wait for, then the smallest; none before one it waits for. */
+export function ordered(changes: readonly Change[]): Change[] {
+	const open = changes.filter(isOpen);
+	const needed = new Set(open.flatMap((change) => [...before(changes, change)]));
+	const lines = ({ commits }: Change) => commits.at(-1)?.lines ?? Number.POSITIVE_INFINITY;
+	const rank = (change: Change) => (needed.has(change.n) ? 0 : 1);
+	// Two without a commit: Infinity minus itself is no number.
+	const sorted = open.toSorted((a, b) => rank(a) - rank(b) || lines(a) - lines(b) || a.n - b.n);
+	const placed = new Set<Change>();
+	const place = (change: Change) => {
+		if (placed.has(change)) return;
+		for (const other of sorted) if (before(changes, change).has(other.n)) place(other);
+		placed.add(change);
+	};
+	sorted.forEach(place);
+	return [...placed];
+}
