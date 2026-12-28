@@ -54,7 +54,7 @@
 	}
 }
 
-@container (inline-size < 22rem) {
+@container (inline-size < 21.5rem) {
 	.buttons {
 		grid-column: 1 / -1;
 	}
