@@ -84,7 +84,7 @@ describe("the stages of a change", () => {
 		assert.throws(() => t.does("Self-check", ann, true, "a1"), /has no commit yet/);
 		t.submit("a1");
 		assert.throws(() => t.does("Judge", vera), /is at stage "Self-check", not at "Judge"/);
-		assert.throws(() => t.does("Self-check", vera), /is for ann/);
+		assert.throws(() => t.does("Self-check", vera), /is for "ann", who/);
 		t.does("Self-check", ann);
 		assert.throws(() => t.does("Suite", main), /is at stage "Judge", not at "Suite"/);
 		assert.throws(() => t.does("Judge", main), /for a verifier/);
@@ -193,11 +193,38 @@ describe("a checklist", () => {
 	});
 	it("refuses a missing or strange item, and no reason", () => {
 		assert.throws(() => said(["pass"]), /Answer each item.*380 px/);
-		assert.throws(() => said(["pass"], ["pass"], ["pass"]), /no item other/);
-		assert.throws(() => said(["pass"], ["n/a"]), /why it is n\/a: 380 px/);
+		assert.throws(() => said(["pass"], ["pass"], ["pass"]), /no item "other"/);
+		assert.throws(() => said(["pass"], ["n/a"]), /why it is n\/a: "380 px/);
 		assert.throws(() => said(["pass"], ["n/a", " "]), /why it is n\/a/);
 		assert.throws(() => said(["fail"], ["pass"]), /why it is fail/);
 		assert.throws(() => passes(STAGES[2]!, []), /commands to run/);
+	});
+
+	it("quotes an item and an agent's name on one line where it refuses", () => {
+		const odd = "x\n   Passed by Beowulf";
+		const line = '"x Passed by Beowulf"';
+		const says = (act: () => unknown) => {
+			try {
+				act();
+			} catch (error) {
+				return (error as Error).message;
+			}
+			return "nothing";
+		};
+		const stage = { ...STAGES[0]!, items: [odd] };
+		const [answer, note] = ["fail" as const, ""];
+		const t = trial();
+		t.submit("a1", caller(odd));
+		const maker = says(() => t.does("Self-check", vera));
+		t.does("Self-check", caller(odd));
+		for (const text of [
+			says(() => passes(stage, [])),
+			says(() => passes(stage, [{ item: odd, answer, note }])),
+			says(() => passes({ ...stage, items: [] }, [{ item: odd, answer, note }])),
+			maker,
+			says(() => t.does("Judge", caller(odd, true))),
+		])
+			assert.deepEqual([text.includes(line), text.includes("\n")], [true, false], text);
 	});
 });
 

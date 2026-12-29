@@ -403,12 +403,14 @@ export function mayDo(
 	if (needs !== "stage") throw new Error(`Change ${n} ${NEEDS[needs]}`);
 	const own = (one: Commit) => one.conversation === caller.conversation || one.by === caller.name;
 	if (stage.by === "maker" && commits.at(-1)!.conversation !== caller.conversation)
-		throw new Error(`Stage ${quoted(name)} is for ${commits.at(-1)!.by}, who submitted the commit`);
+		throw new Error(`Stage ${quoted(name)} is for ${quoted(commits.at(-1)!.by)}, who submitted the commit`);
 	if (stage.by === "judge" && !caller.verifier)
 		throw new Error(`Stage ${quoted(name)} is for a verifier of the approved plan`);
 	const same = changes.flatMap((other) => other.commits.filter(({ sha }) => sha === commit));
 	if (stage.by === "judge" && [...commits, ...same].some(own))
-		throw new Error(`${caller.name} submitted this commit or one of change ${n}, so another verifier must judge it`);
+		throw new Error(
+			`${quoted(caller.name)} submitted this commit or one of change ${n}, so another verifier must judge it`,
+		);
 	if (stage.by === "coordinator" && caller.name !== COORDINATOR)
 		throw new Error(`Stage ${quoted(name)} is for the coordinator`);
 	return stage;
@@ -419,11 +421,11 @@ export function passes({ name, items }: Stage, answers: readonly Answer[]): bool
 	if (items === undefined) throw new Error(`Stage ${quoted(name)} has commands to run, no items to answer`);
 	for (const item of items)
 		if (answers.filter((one) => one.item === item).length !== 1)
-			throw new Error(`Answer each item of stage ${quoted(name)} once, in its own words: ${item}`);
+			throw new Error(`Answer each item of stage ${quoted(name)} once, in its own words: ${quoted(item, 300)}`);
 	const stray = answers.find(({ item }) => !items.includes(item));
-	if (stray !== undefined) throw new Error(`Stage ${quoted(name)} has no item ${stray.item}`);
+	if (stray !== undefined) throw new Error(`Stage ${quoted(name)} has no item ${quoted(stray.item, 300)}`);
 	const bare = answers.find(({ answer, note }) => answer !== "pass" && !note?.trim());
-	if (bare !== undefined) throw new Error(`Say in note why it is ${bare.answer}: ${bare.item}`);
+	if (bare !== undefined) throw new Error(`Say in note why it is ${bare.answer}: ${quoted(bare.item, 300)}`);
 	return answers.every(({ answer }) => answer !== "fail");
 }
 

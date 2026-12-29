@@ -1366,3 +1366,25 @@ it("takes no invisible character in the name of a workflow, stage or change, say
 		["Stop button", words, words],
 	);
 });
+
+it("still takes a change through a workflow whose names were stored before such names were refused", async () => {
+	const swarm = await working("Old names");
+	const name = "Release️ ";
+	const stages = STAGES.map((stage) => ({ ...stage, name: `${stage.name}️` }));
+	const version = await k.host.root(
+		async (ctx) => (await ctx.get(Workflows, {})).propose({ name, stages, why: "So", by: "coordinator", swarm }, ctx),
+		context,
+	);
+	await as(boss, swarm, (decide, ctx) => decide.decideWorkflow({ name, version, accept: true }, ctx));
+	const change = { title: "Old", folder: "/repo", workflow: name, after: [] };
+	await agents(swarm, (work, ctx) => work.openChange(change, ctx));
+	const { changes, workflows } = await flowOf(swarm);
+	assert.equal(
+		workflows.some((one) => one.name === name),
+		true,
+	);
+	assert.deepEqual(
+		changes.at(-1)!.stages.map((stage) => stage.name),
+		stages.map((stage) => stage.name),
+	);
+});
