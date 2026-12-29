@@ -313,6 +313,15 @@ export class Repo {
 	private async addresses(dir: string, settings?: string): Promise<string[]> {
 		const args = ["remote", "get-url", "--push", "--all", "origin"];
 		const all = await (settings === undefined ? this.git(dir, ...args) : this.frozen(dir, settings, args));
+		// git prints one a line, so one with a line break in it would pass for two. It finds none (1) where a file names them.
+		const set = ["config", "--null", "--get-regexp", "^remote\\.origin\\.(push)?url$"];
+		const kept = await (settings === undefined
+			? this.ran(dir, set).then(({ stdout }) => stdout)
+			: this.frozen(dir, settings, set, { script: 'git "$@" || [ $? = 1 ]', trim: false }));
+		if (kept.split("\0").some((one) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(entryOf(one)[1] ?? "")))
+			throw new Error(
+				"The address origin pushes to has a line break or another control character in it, so a person can't see where it goes. Set a plain one with git remote set-url",
+			);
 		return all.split("\n").map((one) => (/^[^/]*:/.test(one) ? one : resolve(this.main, one)));
 	}
 

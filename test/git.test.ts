@@ -349,6 +349,20 @@ it("refuses an address that can't be shown as what it is", async () => {
 	}
 });
 
+it("refuses an address with a line break or control character, which would be shown as two or as another", async () => {
+	git(dir, "remote", "add", "origin", "/tmp/a");
+	const shown = async () => (await repo.pushes(base)).map(({ address }) => address);
+	for (const key of ["remote.origin.url", "remote.origin.pushurl"]) {
+		for (const odd of ["/tmp/a\n/tmp/b", "/tmp/a\n", "/tmp/a\r", "/tmp/a\u0007b", "/tmp/a\u2028b"]) {
+			git(dir, "config", key, odd);
+			await assert.rejects(shown(), /address origin pushes to has a line break or another control character/);
+		}
+		git(dir, "config", key, "/tmp/a");
+	}
+	git(dir, "remote", "set-url", "--push", "--add", "origin", "/tmp/b");
+	assert.deepEqual(await shown(), ["/tmp/a", "/tmp/b"]);
+});
+
 it("finds which commits another one is built on, whatever a replacement says", async () => {
 	git(dir, "checkout", "-q", "--detach");
 	const made = (message: string) => {

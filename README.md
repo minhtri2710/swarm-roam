@@ -95,8 +95,8 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   same: letters that look alike, or one letter written in two ways, are not told apart.
 - On the board an agent's commands and items have a line down their left side, however they wrap; Swarm's own rules have
   none. A tab or more than three spaces in a command are shown as a mark, such as *[160 spaces]*. What runs is unchanged.
-- An address that can't be shown as what it is, for example with a `?` before the `@`, is refused. The same address with
-  another sign-in needs a new commit and a new approval.
+- An address that can't be shown as what it is, for example with a `?` before the `@` or with a line break, is refused.
+  The same address with another sign-in needs a new commit and a new approval.
 - This is no sandbox. An agent runs as you and can write any file, the stage's copy too, and another plugin's code in the
   session can report a result or a checklist under a member's name, or alter what Swarm stored on a stage's folder, so
   that it is deleted while the stage runs. Neither can approve a stage.
