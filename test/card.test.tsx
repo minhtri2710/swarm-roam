@@ -489,3 +489,25 @@ it("looks back as long after presses as without them", async () => {
 	await settled();
 	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
 });
+
+it("closes nothing by a tap for Approve up to 0.8 s after the card moved up, and closes on Not now at rest", async () => {
+	const { page: at, press, approve, notNow, request } = await onPhone();
+	const root = document.querySelector<HTMLElement>("#root")!;
+	for (const after of [250, 350, 500, 800]) {
+		root.style.transform = "";
+		await wait(1500);
+		const [from, to] = [notNow.getBoundingClientRect(), approve.getBoundingClientRect()];
+		assert.ok(from.top - to.top > 20, "Not now is below Approve");
+		const spot = { x: from.left + 6, y: to.top + to.height / 2 };
+		await at.user.mouse.move(spot);
+		root.style.transform = `translateY(${to.top - from.top}px)`;
+		await wait(after);
+		assert.equal(document.elementFromPoint(spot.x, spot.y)?.closest("button"), notNow);
+		await press();
+		await settled();
+		assert.deepEqual([approves(at), await endOf(request)], [0, "open"], `${after} ms after`);
+	}
+	await wait(1500);
+	await press();
+	await waitFor(async () => assert.equal(await endOf(request), "Not now"), SOON);
+});

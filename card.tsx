@@ -42,9 +42,11 @@ function useTooSoon(offer: string) {
 	return (event: { readonly timeStamp: number }) => event.timeStamp - changed.current < CALM_MS;
 }
 
-/** How often the card notes where its buttons are, and how many notes it keeps: about the time a person takes to aim. */
+/** How often the card notes where its buttons are, and how many notes a press looks back: about the time a person takes to aim. */
 const NOTE_MS = 100;
 const NOTES = 4;
+/** For Not now, which closes the card for good: a tap for Approve may come later than that after the card moved up. */
+const CLOSE_NOTES = 10;
 
 /** How near to a press that was not taken another one is its second. */
 const NEAR_PX = 16;
@@ -67,7 +69,7 @@ function useSlid() {
 			const row = buttons.current;
 			const all = [...(row?.children ?? [])] as HTMLElement[];
 			places.current = [
-				...places.current.slice(1 - NOTES),
+				...places.current.slice(1 - CLOSE_NOTES),
 				all.map((one) => [one, one.getBoundingClientRect()] as const),
 			];
 			// From the layout: a press changes a button's size for a moment, which is no move.
@@ -81,7 +83,8 @@ function useSlid() {
 		const timer = setInterval(note, NOTE_MS);
 		return () => clearInterval(timer);
 	}, []);
-	const slid = ({ detail, clientX: x, clientY: y, currentTarget: button, timeStamp: at }: MouseEvent<HTMLElement>) => {
+	const slid = (event: MouseEvent<HTMLElement>, notes: number) => {
+		const { detail, clientX: x, clientY: y, currentTarget: button, timeStamp: at } = event;
 		// The keyboard's press has no place, and its focus stays on the button.
 		if (detail === 0) return false;
 		const before = last.current;
@@ -89,12 +92,14 @@ function useSlid() {
 		if (at - moved.current < CALM_MS) return true;
 		const not = refused.current;
 		if (not !== undefined && at - not.at < CALM_MS && Math.hypot(x - not.x, y - not.y) < NEAR_PX) return true;
-		const other = places.current.some((then) =>
-			then.some(
-				([one, { left, right, top, bottom }]) =>
-					one !== button && x >= left && x <= right && y >= top && y <= bottom,
-			),
-		);
+		const other = places.current
+			.slice(-notes)
+			.some((then) =>
+				then.some(
+					([one, { left, right, top, bottom }]) =>
+						one !== button && x >= left && x <= right && y >= top && y <= bottom,
+				),
+			);
 		if (other) refused.current = { x, y, at };
 		else last.current = { button, at };
 		return other;
@@ -117,9 +122,11 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 	const tooSoon = useTooSoon(`${hold.kind} ${waits} ${same}`);
 	const { buttons, slid } = useSlid();
 	if (hold.kind === "loading") return null;
-	const press = (act: () => unknown) => (event: MouseEvent<HTMLElement>) => {
-		if (!approving && !tooSoon(event) && !slid(event)) act();
-	};
+	const press =
+		(act: () => unknown, notes = NOTES) =>
+		(event: MouseEvent<HTMLElement>) => {
+			if (!approving && !tooSoon(event) && !slid(event, notes)) act();
+		};
 	const approve = async () => {
 		setApproving(true);
 		const done = await action.run((ctx) => decide!.approve({ revision: input.revision }, ctx));
@@ -185,7 +192,7 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 					<Button
 						disabled={pending || !canAnswer}
 						hierarchy="tertiary"
-						onClick={press(() => answer({ text: CARD_ANSWERS.notNow }))}
+						onClick={press(() => answer({ text: CARD_ANSWERS.notNow }), CLOSE_NOTES)}
 					>
 						{t("cardNotNow")}
 					</Button>

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- A tap for **Approve and start** that comes late, after an answer moved the plan's card up, no longer closes the card
+  through **Not now**. For a second after another button was at that place **Not now** takes no press there, so while an
+  answer is being written it may take none.
 - New: changes that go through a workflow. An agent proposes the stages, a person who may edit Swarm's settings accepts
   them, and each change then goes from a commit to its last stage in that order: checklists, commands in a clean checkout,
   a judge who submitted none of it, and your approval of the exact commit where a stage asks for one. A new commit begins
