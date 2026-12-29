@@ -20,6 +20,7 @@ export default defineFacet((_host, self) => {
 		hiddenLine: messages.message("settingsHidden"),
 		settings: { component: SettingsPart, read: SETTINGS_READ },
 	});
-	requestForm(self, PlanCard, PlanCardForm, { icon: GroupIcon });
+	// Kept while Pi reads the request again, as when another one closes: a card made anew would start its pause again.
+	requestForm(self, PlanCard, PlanCardForm, { icon: GroupIcon, keepDraft: true });
 	self.contribute(Translations, messages.translations);
 });

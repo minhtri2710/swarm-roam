@@ -291,3 +291,50 @@ it(
 		}
 	},
 );
+
+for (const width of [1280, 380])
+	it(
+		`takes a press 1 s after the next card shows in the Inbox, and none of a double one, ${width} wide`,
+		{ skip: BROWSER_SKIP, timeout: 90_000 },
+		async () => {
+			const viewport = { width, height: 800, phone: width === 380 };
+			const page = await openPage({ plugins: [ROOT, TEST_MODEL_PROVIDER], as: owner, viewport }, context);
+			try {
+				const { browser } = page;
+				const cards = [await planned(page), await planned(page), await planned(page)];
+				const open = async () =>
+					(await Promise.all(cards.map((card) => card.end()))).filter((end) => end === "open").length;
+				const press = async (clickCount = 1) => {
+					const at = await browser.evaluate<{ x: number; y: number }>(
+						`(() => { const r = ${named("Not now")}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+					);
+					for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+						await browser.call("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount });
+				};
+				/** Closes the card and waits for the next one: when that showed. */
+				const next = async () => {
+					await browser.evaluate(`void (window.before = ${named("Not now")})`);
+					await press();
+					await browser.wait(`${named("Not now")} !== undefined && ${named("Not now")} !== window.before`);
+					return performance.now();
+				};
+				await page.open(cards[0]!.path.replace(/[^/]+$/, "-/~inbox?app=pi.coding.app"));
+				await browser.wait('document.querySelectorAll("[data-coding-inbox-row]").length === 3');
+				await browser.evaluate('document.querySelector("[data-coding-inbox-row]").click()');
+				await browser.wait(`${named("Not now")} !== undefined`);
+				await wait(1500);
+				const second = await next();
+				await wait(second + 100 - performance.now());
+				await press(2);
+				await wait(1500);
+				assert.equal(await open(), 2, "the second press of a double one");
+				const third = await next();
+				await wait(third + 1000 - performance.now());
+				await press();
+				await wait(1500);
+				assert.equal(await open(), 0, "a press 1 s after the card showed");
+			} finally {
+				await page.close(context);
+			}
+		},
+	);

@@ -2,7 +2,7 @@
 // roam-test: plugins node_modules/@earendil-works/pi-roam/src/api/v1/testing/faux-model-provider
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT, sessionOf, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, Request, type RequestId, sessionOf, withTicks } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { RequestCard } from "@earendil-works/pi-roam/v1/web";
@@ -553,4 +553,22 @@ it("closes nothing by a tap for Approve just after a move, also in a card that h
 	await pressAt(4, 200);
 	await settled();
 	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
+});
+
+it("takes a press 1 s after the card shows, also when another request closed meanwhile", async () => {
+	const { page: at, session, request: other } = await opened();
+	const input = { kind: SwarmKind.name, workspace: session, name: "Docs", input: PLAN, by: BY };
+	const { request, ...where } = await raised(session, (await at.things.make(input)) as SwarmId, 1);
+	at.render(<RequestCard at={{ session: sessionOf(session)!, ...where }} key={request} request={request} />);
+	await at.screen.findByRole("button", { name: "Not now" }, SOON);
+	const shown = performance.now();
+	await wait(500);
+	await at.host.root(async (ctx) => {
+		const held = await ctx.get(Request, { request: other as RequestId });
+		await withTicks(held, "respond")!.answer({ answer: { text: "Not now" } }, ctx);
+	}, BACKGROUND_CONTEXT);
+	await wait(shown + 1000 - performance.now());
+	await at.user.click(await at.screen.findByRole("button", { name: "Not now" }));
+	await wait(700);
+	assert.deepEqual([await endOf(other), await endOf(request)], ["Not now", "Not now"]);
 });
