@@ -3,7 +3,7 @@
 	"name": "beowulf.swarm",
 	"version": "0.3.0",
 	"title": "Swarm",
-	"description": "A team of subagents on one goal: a plan people approve, a git worktree per member, tasks with checks, and a board beside the conversation.",
+	"description": "A team of subagents on one goal: a plan people approve, a git worktree per member, tasks with checks, changes that go through a workflow of stages, and a board beside the conversation.",
 	"icon": "group",
 	"requires": ["pi.harness", "pi.sessions", "pi.subagents"]
 }

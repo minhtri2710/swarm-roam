@@ -1,6 +1,10 @@
 {
 	"name": "swarm-roam",
 	"version": "0.3.0",
+	"description": "A team of subagents on one goal: a plan people approve, a git worktree per member, tasks with checks, changes that go through a workflow of stages, and a board beside the conversation.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
 	"private": true,
 	"type": "module",
 	"license": "MIT",
