@@ -13,7 +13,8 @@ subagents.
    **Approve and start**. No member starts before that. The plan also comes as a card in the conversation and in your
    Inbox, with the same button. The card approves only the plan it shows: once that changed or was stopped, it says so
    and leaves **Open the board**. **Not now** closes the card only; the plan keeps waiting on the board. **Decline** in
-   the Inbox's own menu does the same.
+   the Inbox's own menu does the same. While an answer is being written, the card moves and **Not now** may need another
+   tap: right after a move it takes none that may have been meant for **Approve and start**.
 3. Watch the board. Each member is a bee, coloured by what it does now: gold works, brown dozes, orange waits for your
    approval, red failed, gray is stopped. The coordinator wears a crown. Click a bee or its name to open its conversation.
    - **Board**: the tasks with their last check, blocked ones first and the done ones folded, the merged result, and the

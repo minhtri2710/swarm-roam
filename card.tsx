@@ -47,7 +47,7 @@ const NOTE_MS = 100;
 const NOTES = 4;
 /** For Not now, which closes the card for good: a tap for Approve may come later than that after the card moved up. */
 const CLOSE_NOTES = 10;
-/** While the card keeps moving, how long after the first move Not now may be held back by where the buttons were. */
+/** While the card keeps moving, how long after the first move Not now looks back that far; then only as far as the others. */
 const CLOSE_MS = 2000;
 /** Moves less than this apart are one run. Longer than `CLOSE_NOTES` look back: moves further apart leave time between. */
 const RUN_MS = 1500;
@@ -59,8 +59,8 @@ const NEAR_PX = 16;
  * Whether a press of the pointer was meant for another button of the card: one was pressed less than `CALM_MS` before (a
  * double press, and the board opened beside the chat moved the buttons), or one was just now where the press lands. It
  * looks back no longer than that: an answer being written below moves the card up line by line. The second press of one
- * not taken is not taken either. Not now looks back longer, but in a card that goes on moving only for `CLOSE_MS`: it has
- * to stay in reach while a long answer is written. After a move sideways, as by the divider beside the chat, none is
+ * not taken is not taken either. Not now looks back longer, but in a card that goes on moving only for `CLOSE_MS`, so
+ * that it stays in reach while a long answer is written. After a move sideways, as by the divider beside the chat, none is
  * taken for `CALM_MS`.
  */
 function useSlid() {
@@ -108,8 +108,8 @@ function useSlid() {
 		const not = refused.current;
 		if (not !== undefined && at - not.at < CALM_MS && Math.hypot(x - not.x, y - not.y) < NEAR_PX) return true;
 		const { first, last: latest } = run.current;
-		const isOver = notes === CLOSE_NOTES && at - latest < RUN_MS && at - first >= CLOSE_MS;
-		const looked = isOver ? [] : places.current.slice(-notes);
+		const isOver = at - latest < RUN_MS && at - first >= CLOSE_MS;
+		const looked = places.current.slice(-(isOver ? NOTES : notes));
 		const other = looked.some((then) =>
 			then.some(
 				([one, { left, right, top, bottom }]) =>

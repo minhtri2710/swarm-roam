@@ -5,8 +5,8 @@
 - What you changed in **Edit plan** stays when the plugin is updated or you leave the board, until you save or cancel it. A
   reload of the page still drops it.
 - A tap for **Approve and start** that comes late, after an answer moved the plan's card up, no longer closes the card
-  through **Not now**. For a second after another button was at that place **Not now** takes no press there. While an answer
-  keeps moving the card, that ends 2 seconds after the first move, until the card has stood still for 1.5 seconds.
+  through **Not now**. For a second after another button was at that place **Not now** takes no press there. In a card that an
+  answer keeps moving for more than 2 seconds that is 0.4 seconds, as before, so **Not now** may need another tap then.
 - New: changes that go through a workflow. An agent proposes the stages, a person who may edit Swarm's settings accepts
   them, and each change then goes from a commit to its last stage in that order: checklists, commands in a clean checkout,
   a judge who submitted none of it, and your approval of the exact commit where a stage asks for one. A new commit begins

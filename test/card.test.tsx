@@ -513,30 +513,44 @@ it("closes nothing by a tap for Approve up to 0.8 s after the card moved up, and
 	await waitFor(async () => assert.equal(await endOf(request), "Not now"), SOON);
 });
 
-it("holds Not now back for 2 s at most while the card moves all the time", async () => {
-	const { page: at, press, approve, notNow, request } = await onPhone();
+/** Moves the card every 700 ms, so that Not now and Approve take turns at one spot, and presses there. */
+async function onMoving() {
+	const from = await onPhone();
+	const { page: at, approve, notNow } = from;
 	const root = document.querySelector<HTMLElement>("#root")!;
-	await wait(1500);
-	const [from, to] = [notNow.getBoundingClientRect(), approve.getBoundingClientRect()];
-	assert.ok(from.top - to.top > 20, "Not now is below Approve");
-	const spot = { x: from.left + 6, y: to.top + to.height / 2 };
+	await wait(2000);
+	const [low, high] = [notNow.getBoundingClientRect(), approve.getBoundingClientRect()];
+	assert.ok(low.top - high.top > 20, "Not now is below Approve");
+	const spot = { x: low.left + 6, y: high.top + high.height / 2 };
 	await at.user.mouse.move(spot);
 	const start = performance.now();
-	// Every 400 ms the other of the two comes to the same place.
-	for (let move = 0; move < 7; move++) {
-		await wait(start + move * 400 - performance.now());
-		const isUp = move % 2 === 0;
-		root.style.transform = isUp ? `translateY(${to.top - from.top}px)` : "";
-		await wait(100);
-		const under = document.elementFromPoint(spot.x, spot.y)?.closest("button");
-		assert.equal(under, isUp ? notNow : approve);
-		if (move !== 0 && move !== 6) continue;
-		await press();
-		if (move === 0) {
-			await wait(100);
-			assert.equal(await endOf(request), "open", "just after the first move");
+	let moves = 0;
+	/** Goes on to move `nth`, an even one, which brings Not now to the spot, and presses `after` ms later. */
+	const pressAt = async (nth: number, after: number) => {
+		for (; moves <= nth; moves++) {
+			await wait(start + moves * 700 - performance.now());
+			root.style.transform = moves % 2 === 0 ? `translateY(${high.top - low.top}px)` : "";
 		}
-	}
+		await wait(after);
+		assert.equal(document.elementFromPoint(spot.x, spot.y)?.closest("button"), notNow);
+		await from.press();
+	};
+	return { ...from, pressAt };
+}
+
+it("holds Not now back for longer than Approve only in the first 2 s of a card that moves all the time", async () => {
+	const { page: at, pressAt, request } = await onMoving();
+	await pressAt(0, 550);
+	await wait(100);
+	assert.equal(await endOf(request), "open", "after the first move");
+	await pressAt(4, 550);
 	await waitFor(async () => assert.equal(await endOf(request), "Not now"), SOON);
 	assert.equal(approves(at), 0);
+});
+
+it("closes nothing by a tap for Approve just after a move, also in a card that has moved for more than 2 s", async () => {
+	const { page: at, pressAt, request } = await onMoving();
+	await pressAt(4, 200);
+	await settled();
+	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
 });
