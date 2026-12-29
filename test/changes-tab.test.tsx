@@ -628,6 +628,81 @@ it("takes a press on a button that stays where it is while the list above it kee
 	}
 });
 
+/** Three changes that failed twice and wait for a person's word, below two that wait for approval. */
+const FAILED: Act[] = [3, 4, 5].flatMap((n, at) =>
+	[0, 1].flatMap((again) => {
+		const [bad, good] = ["01234567"[at * 2 + again]!, "89abcdef"[at * 2 + again]!];
+		return [submit(n, sha(bad)), check(n, sha(bad), "fail"), ...waiting(1, good)];
+	}),
+);
+for (const width of [380, 800])
+	for (const then of [100, 300, 500])
+		for (const first of ["Drop", "Accept"] as const)
+			it(`decides one thing by a double press on ${first} at the end of the page, ${width} wide, ${then} ms after`, async () => {
+				const acts =
+					first === "Drop"
+						? [...[1, 2, 3, 4, 5].map((n) => open(`Change ${n}`)), ...waiting(2, "e"), ...FAILED]
+						: [
+								...[1, 2, 3].flatMap((n) => [open(`Change ${n}`), ...waiting(n, "abc"[n - 1]!)]),
+								["propose", { name: "Other", stages: STAGES, why: "So", by: "coordinator" }] as Act,
+							];
+				const { page: at } = await opened([...ACCEPTED, ...acts], "owner");
+				await at.setViewport({ width, height: 600, phone: width === 380 });
+				await show(at);
+				const last = () => (at.screen.getAllByRole("button", { name: first }) as HTMLElement[]).at(-1)!;
+				const toEnd = async () => {
+					document.documentElement.scrollTop = document.documentElement.scrollHeight;
+					await settled();
+				};
+				await toEnd();
+				if (first === "Drop") {
+					// From then on the line of the closed ones is there.
+					await at.user.click(last());
+					await waitFor(() => assert.equal(calls(at, "dropChange").length, 1));
+					await toEnd();
+				}
+				const button = last();
+				const { left, top, width: wide, height } = button.getBoundingClientRect();
+				const from = document.documentElement.scrollTop;
+				await at.user.mouse.move(button);
+				await at.user.mouse.down();
+				await at.user.mouse.up();
+				await waitFor(() => assert.equal(button.isConnected, false), { interval: 10 });
+				await after(then);
+				assert.ok(document.documentElement.scrollTop < from, "the browser scrolled back");
+				const under = document.elementFromPoint(left + wide / 2, top + height / 2)?.closest("button")?.textContent;
+				assert.equal(under, first === "Drop" ? "Drop" : "Approve Push", "what came under the pointer");
+				await at.user.mouse.down();
+				await at.user.mouse.up();
+				await settled();
+				const decided = ["dropChange", "decideWorkflow", "decideStage"].map((method) => calls(at, method).length);
+				assert.deepEqual(decided, first === "Drop" ? [2, 0, 0] : [0, 1, 0]);
+			});
+
+it("takes a press on a button that stays where it is when another change comes to wait below it", async () => {
+	const { page: at, now } = await opened([
+		...ACCEPTED,
+		open("Stop button"),
+		...waiting(1, "a"),
+		open("Sign-ins kept"),
+	]);
+	await show(at);
+	const approve = await button(at, "Approve Push");
+	const { top } = approve.getBoundingClientRect();
+	await at.user.mouse.move(approve);
+	await now(...waiting(2, "b"));
+	await waitFor(() => assert.equal(at.screen.getAllByRole("button", { name: "Approve Push" }).length, 2));
+	assert.equal(Math.abs(approve.getBoundingClientRect().top - top) < 1, true);
+	await at.user.mouse.down();
+	await at.user.mouse.up();
+	await waitFor(() =>
+		assert.deepEqual(
+			calls(at, "decideStage").map(({ change }) => change),
+			[1],
+		),
+	);
+});
+
 it("judges a click that no finger, mouse or key began when it comes", async () => {
 	const { at, now, approve, sent, refusedNow } = await twoWaiting();
 	// A press that slid off the button began nothing for it.

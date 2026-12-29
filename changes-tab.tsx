@@ -1,7 +1,16 @@
 // The board's tab of changes: what a person decides first, then where each change stands on its way.
 import { Button, ControlAndLabel, Text, TextArea } from "@earendil-works/elanor-react";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+	createContext,
+	type MouseEvent,
+	type ReactNode,
+	use,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import styles from "./board.module.css";
 import type { Decide } from "./board.tsx";
 import type { ChangeView, Evidence, FlowView, Stage, Target, Workflow } from "./contract.ts";
@@ -36,6 +45,24 @@ function placeOf(row: HTMLElement) {
 }
 const apart = (a: readonly number[], b: readonly number[]) => a.some((one, i) => Math.abs(one - b[i]!) >= 1);
 
+/** When a row of the tab last went away or stopped offering buttons. */
+const Gone = createContext<{ readonly current: number }>({ current: Number.NEGATIVE_INFINITY });
+
+/**
+ * The time for `Gone`; `offers`: the rows with buttons. At the end of its scrolling the page then gets shorter and the
+ * browser scrolls back, which moves the other rows on the screen only, as a person's scrolling does. A new row starts no
+ * pause: it blocks none that stays in its place.
+ */
+function useGone(offers: readonly string[]) {
+	const gone = useRef(Number.NEGATIVE_INFINITY);
+	const before = useRef(offers);
+	useLayoutEffect(() => {
+		if (before.current.some((one) => !offers.includes(one))) gone.current = performance.now();
+		before.current = offers;
+	});
+	return gone;
+}
+
 /**
  * For the buttons in `place`: whether a press was meant for something else, since `offer` changed or the buttons moved less
  * than `CALM_MS` before it began, or while it was held. It measures the row, since a press makes the button itself larger
@@ -43,6 +70,7 @@ const apart = (a: readonly number[], b: readonly number[]) => a.some((one, i) =>
  */
 function useSteady(offer: string) {
 	const { t } = useMessages(messages);
+	const gone = use(Gone);
 	const place = useRef<HTMLDivElement>(null);
 	const last = useRef<ReturnType<typeof placeOf>>(undefined);
 	const moved = useRef(0);
@@ -100,7 +128,7 @@ function useSteady(offer: string) {
 		// A screen reader's or a voice's click comes without a beginning.
 		const own = start?.button === currentTarget && (start.key || detail !== 0) ? start : undefined;
 		// The keyboard's press has no place, and neither has theirs.
-		const since = detail === 0 ? offered.current : Math.max(offered.current, moved.current);
+		const since = detail === 0 ? offered.current : Math.max(offered.current, moved.current, gone.current);
 		const soon = (own?.at ?? timeStamp) - since < CALM_MS;
 		setRefused(soon ? timeStamp : 0);
 		return soon;
@@ -180,6 +208,11 @@ export function Changes({
 	const titleOf = (n: number) => plain(flow.changes.find((change) => change.n === n)?.title ?? `${n}`);
 	const { list, onClickCapture } = useKept();
 	const shown = open.filter(needsPerson);
+	const gone = useGone([
+		...shown.map(({ n }) => `change ${n}`),
+		...proposals(flow).map(({ name, version }) => `workflow ${version} ${name}`),
+		...(flow.kept ?? []).filter(({ why }) => why === "away").map(({ path }) => `folder ${path}`),
+	]);
 	/** The change that says what its odd git settings can do: once is enough. */
 	const explains = shown.find(
 		({ needs, at, stages, commits }) =>
@@ -189,46 +222,48 @@ export function Changes({
 		<ChangeRow change={change} decide={decide} explains={change === explains} key={change.n} titleOf={titleOf} />
 	);
 	return (
-		<div onClickCapture={onClickCapture} ref={list} tabIndex={-1}>
-			{/* One list: a change that no longer waits for a person moves, and stays as it was opened. */}
-			{[
-				...shown.map(row),
-				...proposals(flow).map((workflow) => (
-					<Proposal
-						before={flow.workflows.findLast(
-							({ name, status }) => name === workflow.name && status === "accepted",
-						)}
-						decide={decide}
-						key={`${workflow.name} ${workflow.version}`}
-						workflow={workflow}
-					/>
-				)),
-				...open.filter((change) => !needsPerson(change)).map(row),
-			]}
-			{closed.length === 0 ? null : (
-				<details className={styles.apart}>
-					<summary>{t("changesClosed", closed.length)}</summary>
-					{closed.map(row)}
+		<Gone value={gone}>
+			<div onClickCapture={onClickCapture} ref={list} tabIndex={-1}>
+				{/* One list: a change that no longer waits for a person moves, and stays as it was opened. */}
+				{[
+					...shown.map(row),
+					...proposals(flow).map((workflow) => (
+						<Proposal
+							before={flow.workflows.findLast(
+								({ name, status }) => name === workflow.name && status === "accepted",
+							)}
+							decide={decide}
+							key={`${workflow.name} ${workflow.version}`}
+							workflow={workflow}
+						/>
+					)),
+					...open.filter((change) => !needsPerson(change)).map(row),
+				]}
+				{closed.length === 0 ? null : (
+					<details className={styles.apart}>
+						<summary>{t("changesClosed", closed.length)}</summary>
+						{closed.map(row)}
+					</details>
+				)}
+				{flow.kept === undefined ? null : (
+					<section className={styles.apart}>
+						<strong>{t("keptTitle")}</strong>
+						{flow.kept.map(({ path, why }) => (
+							<KeptFolder hides={hides} key={path} path={path} why={why} />
+						))}
+					</section>
+				)}
+				<Text className={`${styles.faded} ${styles.apart}`}>{t("changesLimit")}</Text>
+				<details>
+					<summary>{t("limits")}</summary>
+					<ul className={styles.list}>
+						{(["limitPackages", "limitFiles", "limitPath", "limitPlugins"] as const).map((key) => (
+							<li key={key}>{t(key)}</li>
+						))}
+					</ul>
 				</details>
-			)}
-			{flow.kept === undefined ? null : (
-				<section className={styles.apart}>
-					<strong>{t("keptTitle")}</strong>
-					{flow.kept.map(({ path, why }) => (
-						<KeptFolder hides={hides} key={path} path={path} why={why} />
-					))}
-				</section>
-			)}
-			<Text className={`${styles.faded} ${styles.apart}`}>{t("changesLimit")}</Text>
-			<details>
-				<summary>{t("limits")}</summary>
-				<ul className={styles.list}>
-					{(["limitPackages", "limitFiles", "limitPath", "limitPlugins"] as const).map((key) => (
-						<li key={key}>{t(key)}</li>
-					))}
-				</ul>
-			</details>
-		</div>
+			</div>
+		</Gone>
 	);
 }
 
