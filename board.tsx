@@ -3,7 +3,14 @@
 import { Button, Checkbox, ControlAndLabel, Stack, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
 import { sessionOf } from "@earendil-works/pi-roam/v1";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
-import { ErrorLine, type ThingViewProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ErrorLine,
+	plugin,
+	type ThingViewProps,
+	useAction,
+	useMessages,
+	usePageSlot,
+} from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { SubagentPane } from "@earendil-works/pi-roam/v1/web/subagents";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -22,6 +29,7 @@ import {
 } from "./contract.ts";
 import { Graph } from "./graph.tsx";
 import { messages } from "./messages.ts";
+import { swarmPlugin } from "./plugin.ts";
 import { planned } from "./src/plan.ts";
 
 export const BOARD_READ = ["swarm", "flow"] as const;
@@ -32,14 +40,19 @@ const short = (sha: string) => sha.slice(0, 7);
 /** The tasks that are not done, in the order the board shows them. */
 const LEFT = ["blocked", "in_progress", "open"] as const;
 
-export function Board({ held, workspace }: Props) {
+type PlanDraft = Pick<SwarmState, "revision" | "goal" | "members">;
+/** What was changed in a swarm's plan form and neither saved nor cancelled: an update of the plugin draws the board anew. */
+const PlanDrafts = plugin(swarmPlugin.name).pageSlot<PlanDraft | null>("plan-draft", { initial: null });
+
+export function Board({ held, thing, workspace }: Props) {
 	const { swarm, flow } = held.data;
 	const { t } = useMessages(messages);
 	const agent = useSessionAgent(sessionOf(workspace), AGENT_READ);
 	const session = agent.kind === "ready" ? agent.held.data : undefined;
 	const subagents = session?.subagents.rows ?? [];
 	const side = useSessionSide();
-	const [editing, setEditing] = useState(false);
+	const [draftPlan, setDraftPlan] = usePageSlot(PlanDrafts, thing);
+	const [editing, setEditing] = useState(draftPlan !== null);
 	const [edited, setEdited] = useState(false);
 	const stateLine = useRef<HTMLParagraphElement>(null);
 	const [picked, setPicked] = useState<string>();
@@ -51,8 +64,12 @@ export function Board({ held, workspace }: Props) {
 	const edit = (on: boolean) => {
 		setEditing(on);
 		setEdited(!on);
+		if (!on) setDraftPlan(null);
 	};
-	if (editing && decide !== undefined) return <PlanForm decide={decide} onDone={() => edit(false)} swarm={swarm} />;
+	if (editing && decide !== undefined)
+		return (
+			<PlanForm decide={decide} draft={draftPlan} onDone={() => edit(false)} onDraft={setDraftPlan} swarm={swarm} />
+		);
 
 	const main = session?.conversations.rows.find(({ conversation }) => conversation === session.main);
 	const rowOf = (name: string) =>
@@ -434,19 +451,25 @@ function Actions({
 /** The plan to edit: a member that has started stays as it is. */
 function PlanForm({
 	swarm,
+	draft,
 	decide,
+	onDraft,
 	onDone,
 }: {
 	readonly swarm: SwarmState;
+	readonly draft: PlanDraft | null;
 	readonly decide: Decide;
+	readonly onDraft: (change: (now: PlanDraft | null) => PlanDraft) => void;
 	readonly onDone: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(decide);
 	// The plan as it was opened: one changed meanwhile refuses the save, and what was typed stays to be copied.
-	const [revision] = useState(swarm.revision);
-	const [goal, setGoal] = useState(swarm.goal);
-	const [members, setMembers] = useState(swarm.members);
+	const [opened] = useState<PlanDraft>({ revision: swarm.revision, goal: swarm.goal, members: swarm.members });
+	const { revision, goal, members } = draft ?? opened;
+	const setGoal = (goal: string) => onDraft((now) => ({ ...(now ?? opened), goal }));
+	const setMembers = (to: (members: PlanDraft["members"]) => PlanDraft["members"]) =>
+		onDraft((now) => ({ ...(now ?? opened), members: to((now ?? opened).members) }));
 	const form = useRef<HTMLDivElement>(null);
 	const removed = useRef<number>(undefined);
 	// What is left slides into the place of a member removed.

@@ -58,7 +58,15 @@ async function opened(
 	page.render(<Shown />);
 	await page.loaded();
 	await settled();
-	return { page, now };
+	/** The board goes and comes anew, as with an update of the plugin. */
+	const again = async () => {
+		page.render(null);
+		await waitFor(() => assert.equal(document.querySelector("[data-revision]"), null));
+		page.render(<Shown />);
+		await waitFor(() => assert.ok(document.querySelector("[data-revision]") !== null));
+		await settled();
+	};
+	return { page, now, again };
 }
 /** Longer than the buttons take no press after what they offer changed. */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 900));
@@ -128,6 +136,35 @@ it("keeps what a person typed when the plan changes meanwhile, and saves for the
 	);
 	await at.screen.findByText("The plan changed since you opened it. Read it again.");
 	assert.equal(goal().value, "Ship the importer today");
+});
+
+it("keeps what was changed in the plan's form when the board is drawn anew, until it is saved or cancelled", async () => {
+	const { page: at, now, again } = await opened();
+	const goal = () => at.screen.getByLabelText<HTMLTextAreaElement>("Goal");
+	const edit = async () => at.user.click(await at.screen.findByRole("button", { name: "Edit plan" }));
+	await edit();
+	await again();
+	await edit();
+	await at.user.type(goal(), " today");
+	await settled();
+	await at.user.click(at.screen.getByRole("button", { name: "Remove bob" }));
+	await now(["plan", { ...PLAN, goal: "Another" }]);
+	await again();
+	assert.equal(goal().value, "Ship the importer today");
+	assert.equal(at.screen.queryByLabelText("Brief of bob"), null);
+	await at.user.click(at.screen.getByRole("button", { name: "Save plan" }));
+	await at.screen.findByText("The plan changed since you opened it. Read it again.");
+	assert.equal((calls(at, "edit")[0]![0] as { revision: number }).revision, 3);
+	await at.user.click(at.screen.getByRole("button", { name: "Cancel" }));
+	await again();
+	await edit();
+	assert.equal(goal().value, "Another");
+	await settled();
+	await at.user.type(goal(), " one");
+	await at.user.click(at.screen.getByRole("button", { name: "Save plan" }));
+	await at.screen.findByRole("button", { name: "Edit plan" });
+	await again();
+	assert.ok(at.screen.getByRole("button", { name: "Edit plan" }));
 });
 
 it("shows the board's tasks, posts and merged result, without buttons to a reader", async () => {

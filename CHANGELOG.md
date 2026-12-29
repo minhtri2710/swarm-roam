@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- What you changed in **Edit plan** stays when the plugin is updated or you leave the board, until you save or cancel it. A
+  reload of the page still drops it.
 - A tap for **Approve and start** that comes late, after an answer moved the plan's card up, no longer closes the card
   through **Not now**. For a second after another button was at that place **Not now** takes no press there, so while an
   answer is being written it may take none.
