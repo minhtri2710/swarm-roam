@@ -4,6 +4,7 @@ import {
 	idOf,
 	Request,
 	type RequestId,
+	SessionRequests,
 	sessionOf,
 	sleep,
 	type ThingId,
@@ -15,12 +16,17 @@ import {
 import { RequestOutcomeOf } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { agentAsks, caseServer, owner, within } from "@earendil-works/pi-roam/v1/testing";
-import { PlanCard, type SwarmId } from "../contract.ts";
+import { PlanCard, type SwarmId, WaitCard } from "../contract.ts";
 
 /** The card of the plan with `revision`, raised as the plan tool raises it, and where Pi put it. */
 export async function raised(workspace: WorkspaceId, swarm: SwarmId, revision: number) {
 	const input = { swarm, revision, goal: "Ship the importer", members: ["ann", "bob", "vera"] };
 	const request = await agentAsks(caseServer().host, sessionOf(workspace)!, PlanCard, { input, why: "" }, context);
+	return placed(request);
+}
+
+/** Where Pi put the card of `request`. */
+async function placed(request: RequestId) {
 	const server = caseServer();
 	// Pi draws the card only at its entry in the conversation, which comes a moment after the raise.
 	return (await server.client(await owner(server, context), context)).root(async (ctx) => {
@@ -32,6 +38,28 @@ export async function raised(workspace: WorkspaceId, swarm: SwarmId, revision: n
 			await sleep(20, within("the card's entry", ctx));
 		}
 	}, context);
+}
+
+/** The card that the session's own worker raises for what waits in its swarm, and where Pi put it. */
+export async function waitRaised(workspace: WorkspaceId) {
+	// Reading its conversation starts the worker.
+	await approvalsTold(workspace);
+	const session = sessionOf(workspace)!;
+	const request = await caseServer().host.root(
+		async (ctx) => {
+			const requests = await ctx.get(SessionRequests, { session });
+			const limit = within("the card", ctx);
+			for (;;) {
+				const { rows } = await requests.page({ closed: false, limit: 10 }, ctx);
+				const card = rows.find(({ type }) => type === WaitCard.name);
+				if (card !== undefined) return card.request;
+				await sleep(20, limit);
+			}
+		},
+		context,
+		{ principal: { kind: "worker", session } },
+	);
+	return placed(request);
 }
 
 const mainOf = (workspace: WorkspaceId) =>

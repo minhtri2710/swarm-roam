@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- New: a change that waits for your approval or, after two failed commits, for your word, and a proposed workflow also come
+  as a card in the conversation and the Inbox, in English and Vietnamese. It says only what kind of thing waits, and
+  **Open the board** leads to the tab **Changes**. It decides nothing, and closes once that is decided or replaced, or the
+  swarm is finished or removed; that of a change also once the swarm is stopped.
 - What you changed in **Edit plan** stays when the plugin is updated or you leave the board, until you save or cancel it. A
   reload of the page still drops it.
 - A tap for **Approve and start** that comes late, after an answer moved the plan's card up, no longer closes the card

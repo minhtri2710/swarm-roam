@@ -9,12 +9,14 @@ import {
 	useAction,
 	useLinks,
 	useMessages,
+	usePageSlot,
 	useThing,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./board.module.css";
-import { CARD_ANSWERS, type PlanCard, SwarmKind } from "./contract.ts";
+import { BoardTab } from "./board.tsx";
+import { CARD_ANSWERS, type PlanCard, SwarmKind, type WaitCard } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 type Props = RequestFormProps<Static<typeof PlanCard.input>, Static<typeof PlanCard.answer>>;
@@ -27,6 +29,42 @@ export function PlanCardForm(form: Props) {
 	return status === "declined" || mine?.text === CARD_ANSWERS.notNow ? (
 		<Text className={styles.faded}>{t("cardClosed")}</Text>
 	) : null;
+}
+
+type WaitInput = Static<typeof WaitCard.input>;
+
+export function WaitWords({ input }: { readonly input: WaitInput }) {
+	const { t } = useMessages(messages);
+	return <>{t("waitFor", input.waits)}</>;
+}
+
+/** Leads to the board's tab of changes, where the person sees what it is and decides. */
+export function WaitCardForm({
+	input: { swarm },
+	workspace,
+	status,
+}: RequestFormProps<WaitInput, Static<typeof WaitCard.answer>>) {
+	const { t } = useMessages(messages);
+	const hold = useThing(SwarmKind, workspace, status === "open" ? swarm : undefined, []);
+	const [, pick] = usePageSlot(BoardTab, swarm);
+	const side = useSessionSide();
+	const links = useLinks();
+	if (status === "declined") return <Text className={styles.faded}>{t("waitClosed")}</Text>;
+	if (status !== "open") return null;
+	// Removed while the session's worker was away, which closes the card once it runs again.
+	if (hold.kind === "unavailable") return <Text>{t("cardGone")}</Text>;
+	const open = () => {
+		pick("changes");
+		if (side === undefined) navigate(links.href({ kind: "thing", workspace, thing: swarm }));
+		else side.open(swarm);
+	};
+	return (
+		<div className={styles.card} data-swarm-wait="">
+			<div className={styles.actions}>
+				<Button onClick={open}>{t("cardOpen")}</Button>
+			</div>
+		</div>
+	);
 }
 
 /** A second press of a double one may still come this long after what the card offers changed: it was meant for before. */

@@ -40,6 +40,7 @@ import {
 	SwarmState,
 	type SwarmStateV1,
 	type SwarmStateV2,
+	WaitCard,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { swarmPlugin } from "./plugin.ts";
@@ -213,7 +214,7 @@ async function tellDecision(id: string, { swarm, workspace, workflow }: Told, ro
 }
 
 export default defineFacet((host, facet) => {
-	serveRequestTypes(facet, [PlanCard]);
+	serveRequestTypes(facet, [PlanCard, WaitCard]);
 	serveUntold(host);
 	serveUnstopped(host);
 	serveWorkflows(host);

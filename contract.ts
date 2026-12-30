@@ -528,6 +528,21 @@ export const PlanCard = swarmPlugin.request("plan", {
 	waiting: "Waiting for your approval",
 });
 
+/** What else waits for a person: a change to approve or decide on, a workflow. It only leads to the board, and names nothing. */
+export const WaitCard = swarmPlugin.request("wait", {
+	version: 1,
+	input: obj({ swarm: str<SwarmId>(), waits: oneOf("approval", "decision", "workflow") }),
+	answer: obj({}),
+	raisedBy: "agents",
+	workerRaise: true,
+	// The swarm tells the coordinator what was decided; a card that closes is none of its business.
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 86_400_000,
+	title: messages.message("waitTitle"),
+	describe: ({ waits }) => messages.in(undefined)("waitFor", waits),
+});
+
 export const Settings = obj({ auto: bool() });
 export const FIRST_SETTINGS = { auto: false };
 

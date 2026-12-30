@@ -43,6 +43,8 @@ const LEFT = ["blocked", "in_progress", "open"] as const;
 type PlanDraft = Pick<SwarmState, "revision" | "goal" | "members">;
 /** What was changed in a swarm's plan form and neither saved nor cancelled: an update of the plugin draws the board anew. */
 const PlanDrafts = plugin(swarmPlugin.name).pageSlot<PlanDraft | null>("plan-draft", { initial: null });
+/** The tab picked on a swarm's board. The card of a change or a workflow picks the one that has it. */
+export const BoardTab = plugin(swarmPlugin.name).pageSlot<string | null>("board-tab", { initial: null });
 
 export function Board({ held, thing, workspace }: Props) {
 	const { swarm, flow } = held.data;
@@ -55,7 +57,7 @@ export function Board({ held, thing, workspace }: Props) {
 	const [editing, setEditing] = useState(draftPlan !== null);
 	const [edited, setEdited] = useState(false);
 	const stateLine = useRef<HTMLParagraphElement>(null);
-	const [picked, setPicked] = useState<string>();
+	const [picked, setPicked] = usePageSlot(BoardTab, thing);
 	/** How often the goal was opened or folded: what is below it moves. */
 	const [folds, setFolds] = useState(0);
 	// The tabs move up to where Approve or Show less was: a second press of a double one picks none.
@@ -140,7 +142,7 @@ export function Board({ held, thing, workspace }: Props) {
 				onValueChange={(tab, { event }) => {
 					if (!slid(event)) setPicked(tab);
 				}}
-				value={(picked === "changes" && !changes ? undefined : picked) ?? (draft ? "members" : "board")}
+				value={(picked === "changes" && !changes ? null : picked) ?? (draft ? "members" : "board")}
 			>
 				<Tabs.List aria-label={t("kindTitle")}>
 					<Tabs.Tab value="board">{t("board")}</Tabs.Tab>

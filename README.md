@@ -23,6 +23,9 @@ subagents.
    - **Graph**: who posted to whom.
    - **Changes**, once there are any: what waits for you first, with its count on the tab, then the others in their order.
      A change opens to its stages, answers and failed output. See [Changes and their workflow](#changes-and-their-workflow).
+     A change that waits for your approval, one that waits for your word after two failed commits, and a proposed workflow
+     each come as a card in the conversation and in your Inbox too. It says only which of these it is, and **Open the
+     board** leads to this tab. Nothing on the card decides.
 
    **Stop members** stops them and takes the approval back. Members not started yet wait until you approve again. A stop
    that a restart of Pi cut off is carried out once Pi runs again. Whoever may decide on the board may stop a swarm, also
@@ -161,6 +164,13 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   those they name with @.
 - A member that waits for you to allow a tool call shows as working: Pi Roam does not tell the board about it.
 - On the board you can change or remove members; to add one or choose a model, ask the agent.
+- The card of a change or a workflow closes once that is decided or replaced, or the swarm is finished or removed; that
+  of a change also once the swarm is stopped. The session's worker closes it, so a card can stay until the session runs again, or while its agents can't
+  read the swarm. **Decline** in the Inbox's own menu closes the card only, and no other comes for the same wait. One
+  that no person closed, as when its 30 days ended, the session was archived or an agent took it back, comes again once the
+  session starts or ends a run, at most once each time.
+- After going back to a version without these cards, an open one stays in the Inbox, where it can't be answered or
+  declined; you decide on the board. Back in this version the card works again.
 
 ## Different from pi-swarm
 

@@ -198,6 +198,14 @@ export const messages = swarmPlugin.messages({
 		cardGone: "This swarm can't be reached any more.",
 		cardFailed: "The card could not be closed. Try again.",
 		cardClosed: "Only the card is closed. The board still has the plan.",
+		waitTitle: "Swarm is waiting",
+		waitFor: (waits: "approval" | "decision" | "workflow") =>
+			({
+				approval: "A change waits for your approval.",
+				decision: "Commits failed. A change waits for your decision.",
+				workflow: "A proposed workflow waits for a decision.",
+			})[waits],
+		waitClosed: "Only the card is closed. The decision is made on the board.",
 	},
 	vi: {
 		kindTitle: "Swarm",
@@ -387,5 +395,13 @@ export const messages = swarmPlugin.messages({
 		cardGone: "Không còn truy cập được swarm này.",
 		cardFailed: "Không đóng được thẻ. Hãy thử lại.",
 		cardClosed: "Chỉ có thẻ được đóng. Kế hoạch vẫn còn trên bảng.",
+		waitTitle: "Swarm đang chờ",
+		waitFor: (waits: "approval" | "decision" | "workflow") =>
+			({
+				approval: "Một thay đổi đang chờ bạn duyệt.",
+				decision: "Có commit không đạt. Một thay đổi đang chờ bạn quyết định.",
+				workflow: "Một quy trình được đề xuất đang chờ quyết định.",
+			})[waits],
+		waitClosed: "Chỉ có thẻ được đóng. Việc quyết định diễn ra trên bảng.",
 	},
 });

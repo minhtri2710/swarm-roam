@@ -1,8 +1,8 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { GroupIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { BOARD_READ, Board } from "./board.tsx";
-import { PlanCardForm } from "./card.tsx";
-import { PlanCard, SettingsKind, SwarmBoard, SwarmKind } from "./contract.ts";
+import { PlanCardForm, WaitCardForm, WaitWords } from "./card.tsx";
+import { PlanCard, SettingsKind, SwarmBoard, SwarmKind, WaitCard } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { SETTINGS_READ, SettingsPart } from "./settings.tsx";
 
@@ -22,5 +22,6 @@ export default defineFacet((_host, self) => {
 	});
 	// Kept while Pi reads the request again, as when another one closes: a card made anew would start its pause again.
 	requestForm(self, PlanCard, PlanCardForm, { icon: GroupIcon, keepDraft: true });
+	requestForm(self, WaitCard, WaitCardForm, { icon: GroupIcon, description: WaitWords });
 	self.contribute(Translations, messages.translations);
 });

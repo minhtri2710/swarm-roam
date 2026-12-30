@@ -1,6 +1,6 @@
 import { contribute, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { hook, section, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { GenerationTask, hook, section, ToolTask, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	againAll,
 	againWhen,
@@ -14,11 +14,13 @@ import { swarmPlugin } from "./plugin.ts";
 import { PlanCards } from "./src/cards.ts";
 import { coordinatorRules, SPAWN } from "./src/prompts.ts";
 import { swarmTools } from "./src/tools.ts";
+import { WaitCards } from "./src/waits.ts";
 
 export default defineFacet((host) => {
 	contribute(host, swarmPlugin.id("agents"), (self) => {
 		const settings = self.registry(SessionSettings);
 		const cards = new PlanCards(self);
+		const waits = new WaitCards(self);
 		const runtime = self.registry(WorkerRuntime);
 		const harness = self.registry(SessionHarness);
 		let auto = () => false;
@@ -47,11 +49,12 @@ export default defineFacet((host) => {
 				),
 		});
 		thingHarness(self, SwarmKind, (things) => {
-			const readable = things.flatMap(({ thing, ref }) => {
+			const readable = things.flatMap(({ thing, depth, ref }) => {
 				const read = withTicks(ref, "read");
-				return read === undefined ? [] : [{ thing, swarm: read.swarm }];
+				return read === undefined ? [] : [{ thing, depth, swarm: read.swarm, flow: read.flow }];
 			});
 			cards.follow(readable);
+			waits.follow(readable);
 			waiting = () =>
 				readable
 					.filter(({ swarm: { value } }) => !value.approved && value.finished === undefined)
@@ -74,7 +77,7 @@ export default defineFacet((host) => {
 				},
 			});
 			return {
-				hooks: [heldSpawn],
+				hooks: [heldSpawn, hook(GenerationTask, { onRunEnd: () => waits.askAgain() })],
 				prompt: [
 					section("swarm", ({ conversationId }) => {
 						const now = settings.value;
