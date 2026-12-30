@@ -9,7 +9,7 @@ import { RequestCard } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { type Plan, type SwarmId, SwarmKind } from "../contract.ts";
 import { type Act, act, talkedIn } from "./board.node.ts";
-import { agentOf, approvalsTold, endOf, raised } from "./card.node.ts";
+import { agentOf, approvalsTold, endOf, makePrivate, raised } from "./card.node.ts";
 
 const PLAN: Plan = {
 	goal: "Ship the importer",
@@ -59,11 +59,32 @@ const button = (from: ComponentPage, name: string) => from.screen.queryByRole("b
 
 it("shows the plan, and approves the revision it shows", async () => {
 	const { page: at, session, request } = await opened();
+	await at.screen.findByText("Ship the importer");
 	await at.screen.findByText(/Write the parser/);
 	await at.user.click(await at.screen.findByRole("button", { name: "Approve and start" }));
 	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
 	assert.equal(await approvalsTold(session), 1);
 	await waitFor(() => assert.equal(button(at, "Approve and start"), null), SOON);
+});
+
+it("shows the plan no longer to a person who may not open the session any more", async () => {
+	const { page: at, session } = await opened();
+	await at.screen.findByText("Ship the importer");
+	await makePrivate(sessionOf(session)!);
+	await waitFor(() => assert.equal(at.screen.queryByText("Ship the importer"), null), SOON);
+	assert.deepEqual([button(at, "Approve and start"), button(at, "Open the board")], [null, null]);
+	assert.doesNotMatch(document.body.innerHTML, /importer|@ann|Write the parser/);
+});
+
+it("fits a long goal on a phone", async () => {
+	const { page: at } = await opened([], "participant", 1, { ...PLAN, goal: "x".repeat(4_000) });
+	await at.setViewport({ width: 380, height: 800, phone: true });
+	await at.screen.findByText("x".repeat(4_000), {}, SOON);
+	const { left, right } = (
+		await at.screen.findByRole("button", { name: "Approve and start" }, SOON)
+	).getBoundingClientRect();
+	assert.ok(left >= 0 && right <= 380, JSON.stringify({ left, right }));
+	assert.ok(document.documentElement.scrollWidth <= 380, String(document.documentElement.scrollWidth));
 });
 
 it("approves nothing from a card whose plan changed, and leaves Open", async () => {

@@ -20,6 +20,11 @@ import { messages } from "./messages.ts";
 type Props = RequestFormProps<Static<typeof PlanCard.input>, Static<typeof PlanCard.answer>>;
 const READ = ["swarm"] as const;
 
+export function PlanWords() {
+	const { t } = useMessages(messages);
+	return <>{t("cardPlanned")}</>;
+}
+
 export function PlanCardForm(form: Props) {
 	const { t } = useMessages(messages);
 	const { status, mine } = form;
@@ -162,6 +167,7 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 				<Text>{t("cardGone")}</Text>
 			) : same ? (
 				<>
+					<Text className={styles.text}>{swarm.goal}</Text>
 					<Text className={styles.faded}>{t("cardBriefs")}</Text>
 					{/* biome-ignore lint/a11y/useSemanticElements: without its dots Safari reads it as no list */}
 					{/* biome-ignore lint/a11y/noRedundantRoles: the same */}

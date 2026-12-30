@@ -72,7 +72,7 @@ async function planned(page: OpenedPage) {
 			{ workspace, name: "Importer", input: PLAN, by: plugin },
 			ctx,
 		);
-		const card = { swarm: thing, revision: 1, goal: PLAN.goal, members: ["ann", "vera"] };
+		const card = { swarm: thing, revision: 1 };
 		const request = await agentAsks(host, session, PlanCard, { input: card, why: "" }, context);
 		const end = () =>
 			host.root(async (ctx) => {

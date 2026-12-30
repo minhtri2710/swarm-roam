@@ -57,14 +57,9 @@ export class PlanCards {
 	}
 
 	/** Raises the card of `swarm`'s plan, and closes those of its earlier plans. Without a card the plan waits all the same. */
-	async raise(
-		swarm: SwarmId,
-		{ revision, goal, members }: SwarmState,
-		api: ToolExecutionApi,
-		context: Context,
-	): Promise<void> {
+	async raise(swarm: SwarmId, { revision }: SwarmState, api: ToolExecutionApi, context: Context): Promise<void> {
 		try {
-			const input = { swarm, revision, goal, members: members.map(({ name }) => name) };
+			const input = { swarm, revision };
 			const { request } = await raiseAsAgents(PlanCard, { input, why: "" }, withRequestInvocation(api, context));
 			await this.#durable.commit(async (tx) => {
 				const { cards } = await tx.doc(CardsDoc);

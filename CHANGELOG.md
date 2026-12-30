@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fixed: a plan's card showed the goal and the members' names also to people who could no longer open the session, as after
+  it was made Private. The card takes them from the swarm now, for who may read that; the Inbox's list and what is made
+  from it say only that a swarm was planned. Cards from before hide them too, while this version runs.
 - What you changed in **Edit plan** stays when the plugin is updated or you leave the board, until you save or cancel it. A
   reload of the page still drops it.
 - A tap for **Approve and start** that comes late, after an answer moved the plan's card up, no longer closes the card

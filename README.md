@@ -161,6 +161,12 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   those they name with @.
 - A member that waits for you to allow a tool call shows as working: Pi Roam does not tell the board about it.
 - On the board you can change or remove members; to add one or choose a model, ask the agent.
+- Pi shows a request also to people who were asked and can't open the session any more. So a plan's card holds only which
+  plan it is; the goal and the members on it come from the swarm, for who may read that. Cards from before hide
+  them from others only while this version runs: they stay in Pi's data until the session is removed, and with the plugin
+  off or an older version back Pi sends them again to everyone who was asked. Cards raised by this version stay clean.
+- After going back to a version whose card still kept the goal in Pi's request, open cards can't be answered there and no
+  new one comes: the plan is approved on the board. Back in this version the cards work again.
 
 ## Different from pi-swarm
 

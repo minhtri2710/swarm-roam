@@ -4,11 +4,13 @@ import {
 	idOf,
 	Request,
 	type RequestId,
+	type SessionId,
 	sessionOf,
 	sleep,
 	type ThingId,
 	ThingsList,
 	until,
+	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -19,7 +21,7 @@ import { PlanCard, type SwarmId } from "../contract.ts";
 
 /** The card of the plan with `revision`, raised as the plan tool raises it, and where Pi put it. */
 export async function raised(workspace: WorkspaceId, swarm: SwarmId, revision: number) {
-	const input = { swarm, revision, goal: "Ship the importer", members: ["ann", "bob", "vera"] };
+	const input = { swarm, revision };
 	const request = await agentAsks(caseServer().host, sessionOf(workspace)!, PlanCard, { input, why: "" }, context);
 	const server = caseServer();
 	// Pi draws the card only at its entry in the conversation, which comes a moment after the raise.
@@ -66,5 +68,15 @@ export async function agentOf(workspace: WorkspaceId): Promise<ThingId> {
 	return caseServer().host.root(async (ctx) => {
 		const { list } = await ctx.get(ThingsList, { workspace, kind: AgentKind.name, from: "" });
 		return (await until(list, ({ rows }) => rows.length > 0, within("the agent", ctx))).rows[0]!.thing;
+	}, context);
+}
+
+/** Makes `session` Private: who is only in the workspace around it loses it. */
+export async function makePrivate(session: SessionId): Promise<void> {
+	const server = caseServer();
+	const person = await server.client(await owner(server, context), context);
+	await person.root(async (ctx) => {
+		const place = await ctx.get(Workspace, { workspace: session as unknown as WorkspaceId });
+		await withTicks(place, "share")!.setPrivate({ private: true }, ctx);
 	}, context);
 }
