@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fixed: a plan's card showed the goal and the members' names also to people who could no longer open the session, as after
+  it was made Private. The card takes them from the swarm now, for who may read that; the Inbox's list and what is made
+  from it say only that a swarm was planned. Cards from before hide them too, while this version runs.
 - New: a change that waits for your approval or, after two failed commits, for your word, and a proposed workflow also come
   as a card in the conversation and the Inbox, in English and Vietnamese. It says only what kind of thing waits, and
   **Open the board** leads to the tab **Changes**. It decides nothing, and closes once that is decided or replaced, or the

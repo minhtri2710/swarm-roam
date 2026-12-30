@@ -512,10 +512,14 @@ export type SwarmId = IdOf<typeof SwarmKind>;
 /** The answers of a plan's card, as Pi's own card shows them. Neither does anything to the swarm. */
 export const CARD_ANSWERS = { approved: "Approved", notNow: "Not now" } as const;
 
-/** A plan that waits, as a card in the conversation and the Inbox. Its button approves on the swarm itself. */
+/**
+ * A plan that waits, as a card in the conversation and the Inbox. Its button approves on the swarm itself. Everyone who was
+ * asked can read a request for good, also once they may no longer open the session: it holds no word of the plan, and the
+ * card draws that from the swarm itself.
+ */
 export const PlanCard = swarmPlugin.request("plan", {
-	version: 1,
-	input: obj({ swarm: str<SwarmId>(), revision: int(), goal: str(), members: arr(str()) }),
+	version: 2,
+	input: obj({ swarm: str<SwarmId>(), revision: int() }),
 	answer: obj({ text: oneOf(CARD_ANSWERS.approved, CARD_ANSWERS.notNow) }),
 	raisedBy: "agents",
 	workerRaise: true,
@@ -524,8 +528,16 @@ export const PlanCard = swarmPlugin.request("plan", {
 	answeredBy: { atLeast: participant },
 	lasts: 30 * 86_400_000,
 	title: messages.message("cardTitle"),
-	describe: ({ goal }) => goal,
+	describe: () => messages.in(undefined)("cardPlanned"),
 	waiting: "Waiting for your approval",
+	migrate: {
+		// Version 1 held the goal and the members' names.
+		input: (old) => {
+			const { swarm, revision } = old as { swarm: SwarmId; revision: number };
+			return { swarm, revision };
+		},
+		answer: (old) => old as { text: "Approved" | "Not now" },
+	},
 });
 
 /** What else waits for a person: a change to approve or decide on, a workflow. It only leads to the board, and names nothing. */
