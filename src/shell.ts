@@ -1,6 +1,7 @@
 // The commands of a check, run through the calling agent's own bash tool: what withholds or blocks bash for the agent
-// (a switch, a subagent's tools, a plugin's beforeTool) holds for them too.
-import type { Context } from "@earendil-works/pi-roam/v1";
+// (a switch, a subagent's tools, a plugin's beforeTool) holds for them too. Only one that the Lane plugin holds back
+// from bash goes through its tool instead.
+import { type Context, sleep } from "@earendil-works/pi-roam/v1";
 import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import { quoted as told } from "./prompts.ts";
 
@@ -19,8 +20,19 @@ export type Shell = (
 	gitDir?: string,
 ) => Promise<{ code: number | null; output: string }>;
 
+/** What a stage's command leaves once it begins. Whoever makes a folder there first keeps it from ever beginning. */
 export const markOf = (gitDir: string) => `${gitDir}/swarm-began`;
 export const settingsOf = (gitDir: string) => `${gitDir}/swarm-settings`;
+
+/**
+ * Keeps the command that `mark` is for from ever beginning; false: it may have begun. So may one whose answer takes longer
+ * than `ms`: the folder may be half removed by then, and with it the mark that the command left.
+ */
+export const keptBack = (env: NonNullable<ToolExecutionApi["env"]>, mark: string, ms: number, context: Context) =>
+	Promise.race([
+		env.createDir(mark, { recursive: false }, context).then(({ ok }) => ok),
+		sleep(ms, context).then(() => false),
+	]);
 
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
@@ -35,15 +47,11 @@ export const WATCHER =
 
 /**
  * Before git runs for a stage: of the person's settings it reads only `settings`, and no variable of the environment
- * names others, or another repository. It runs no hook, whatever a command turns on, and replaces nothing.
+ * names others, or another repository. It runs no hook, whatever a command turns on, and replaces nothing. Without
+ * `case`, which the Lane plugin doesn't read: it then knows neither the folder nor whether the command is heavy.
  */
-export const onlyWith = (settings: string) => `for n in $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p'); do
-	case $n in
-	GIT_SSH | GIT_SSH_COMMAND | GIT_SSH_VARIANT | GIT_ASKPASS | GIT_TERMINAL_PROMPT | GIT_SSL_* | GIT_AUTHOR_* | GIT_COMMITTER_*) ;;
-	*) unset "$n" ;;
-	esac
-done
-unset n
+export const onlyWith = (settings: string) => `unset $(env | LC_ALL=C awk -F= '/^GIT_[A-Za-z0-9_]*=/ &&
+	$1 !~ /^GIT_(SSH|SSH_COMMAND|SSH_VARIANT|ASKPASS|TERMINAL_PROMPT|SSL_.*|AUTHOR_.*|COMMITTER_.*)$/ { print $1 }')
 export GIT_CONFIG_GLOBAL=${quoted(settings)} GIT_CONFIG_SYSTEM=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
 	GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \\
 	GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1=/dev/null
@@ -60,20 +68,38 @@ exit $code`;
 
 type How = { readonly timeout?: number; readonly heavy?: "own" | "lane" | undefined; readonly stage?: boolean };
 
+/**
+ * Whether the Lane plugin kept bash from running a heavy command. It alone knows which are heavy here, and its refusal
+ * names the tool that runs them. Nothing ran then, so the command may be given to that tool.
+ */
+const sentToLane = (diagnostics: readonly { readonly code?: string; readonly message: string }[]) =>
+	diagnostics.some(({ code, message }) => code === "blocked" && message.includes(LANE));
+
+export const hasLane = async (api: Pick<ToolExecutionApi, "agent">, context: Context) =>
+	(await api.agent(context)).callable.some(({ name }) => name === LANE);
+
 /** The agent's bash as a `Shell`; it throws where bash did not run the command, which says nothing about the commit. */
 export const agentShell =
 	(
-		api: Pick<ToolExecutionApi, "executeTool">,
+		api: Pick<ToolExecutionApi, "executeTool" | "agent">,
 		context: Context,
 		{ timeout = CHECK_TIMEOUT_S, heavy, stage = false }: How = {},
 	): Shell =>
 	async (command, folder, gitDir) => {
-		const watcher = heavy === "own" || (stage && heavy !== "lane") ? WATCHER : "";
-		const mark = gitDir === undefined ? "" : `: > ${quoted(markOf(gitDir))}\n`;
+		// The settings go first when the folder is removed, and with it what keeps the command from beginning. ">|": a
+		// shell may be set to overwrite nothing, and an earlier command of the stage left the mark.
+		const mark =
+			gitDir === undefined ? "" : `: >| ${quoted(markOf(gitDir))} && [ -f ${quoted(settingsOf(gitDir))} ] || exit\n`;
 		const settings = onlyWith(gitDir === undefined ? "/dev/null" : settingsOf(gitDir));
-		const run = `cd ${quoted(folder)} || exit\n${command}`;
-		const args = { command: stage ? `${watcher}${settings}${mark}(\n${run}${ENDS}` : `${watcher}${run}`, timeout };
-		const { structuredOutput, diagnostics } = await api.executeTool(heavy === "lane" ? LANE : "bash", args, context);
+		const body = stage ? `${settings}${mark}(\n${command}${ENDS}` : command;
+		// The folder comes first: the Lane plugin reads there which workers fit, and in a check what the repository names heavy.
+		const text = (watcher: string) => `cd ${quoted(folder)} || exit\n${watcher}${body}`;
+		const inLane = () => api.executeTool(LANE, { command: text(""), timeout }, context);
+		const inBash = () =>
+			api.executeTool("bash", { command: text(heavy === "own" || stage ? WATCHER : ""), timeout }, context);
+		let did = await (heavy === "lane" ? inLane() : inBash());
+		if (heavy !== "lane" && sentToLane(did.diagnostics) && (await hasLane(api, context))) did = await inLane();
+		const { structuredOutput, diagnostics } = did;
 		const ran = structuredOutput as { exitCode?: unknown; output?: unknown } | undefined;
 		if (typeof ran?.exitCode === "number") return { code: ran.exitCode, output: String(ran.output ?? "") };
 		const why = diagnostics
@@ -83,6 +109,6 @@ export const agentShell =
 		// A timeout is an error without a value. The call's duration doesn't tell it: a wait for a person's answer counts.
 		if (/^Command timed out\b/m.test(why)) return { code: null, output: why };
 		throw new Error(
-			`Nothing was recorded: a check runs its commands with your bash tool, which didn't run ${told(command, 2_000)}: ${why ? told(why, 2_000) : "no reason given"}`,
+			`Nothing was recorded: a check runs its commands with your bash tool, which gave no result for ${told(command, 2_000)}: ${why ? told(why, 2_000) : "no reason given"}`,
 		);
 	};

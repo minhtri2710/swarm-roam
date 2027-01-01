@@ -39,7 +39,7 @@ import {
 } from "../contract.ts";
 import { Repo, shortId } from "./git.ts";
 import { named, quoted } from "./prompts.ts";
-import { agentShell, LANE, markOf } from "./shell.ts";
+import { agentShell, hasLane, keptBack, markOf } from "./shell.ts";
 
 const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
 
@@ -49,6 +49,8 @@ const NO_SIGN_IN =
 
 /** Longer than a watcher (`shell.ts`) takes to notice that the worker of the last heavy run was killed. */
 const SETTLE_MS = 2_000;
+/** How long a call that gave no result may take to say so. */
+const TELLS_MS = 5_000;
 
 type Calling = Parameters<typeof getThingWith>[3];
 const workOf = (swarm: SwarmId, ctx: Calling) => getThingWith(SwarmKind, swarm, "work", ctx);
@@ -143,12 +145,12 @@ export function stageTools(
 	 */
 	const ended = async (api: ToolExecutionApi, swarm: SwarmId, run: string, mark: string, context: Context) => {
 		const say = async () => {
-			const there = await envOf(api).exists(mark, BACKGROUND_CONTEXT);
-			const began = !there.ok || there.value;
+			// One that still waits in the lane could begin after a mere look.
+			const began = !(await keptBack(envOf(api), mark, TELLS_MS, BACKGROUND_CONTEXT));
 			await work(swarm, context, (to, ctx) => to.cut({ run, began }, ctx));
 		};
 		// The link may be down, and the call must end.
-		await Promise.race([say().catch(() => {}), sleep(5_000, BACKGROUND_CONTEXT)]);
+		await Promise.race([say().catch(() => {}), sleep(TELLS_MS, BACKGROUND_CONTEXT)]);
 	};
 	/** Where a change's repository stays when the worktree it was opened from goes. */
 	const lastingFolder = async (api: ToolExecutionApi, context: Context, folder?: string) => {
@@ -318,7 +320,7 @@ export function stageTools(
 						throw missed(arrived);
 					}
 					await work(swarm, context, (to, ctx) => to.ready(doing, ctx));
-					const lane = heavy && (await api.agent(context)).callable.some((tool) => tool.name === LANE);
+					const lane = heavy && (await hasLane(api, context));
 					const place = { session: session(), swarm, change, stage: name, commit, heavy, lane };
 					await inLine(
 						place,

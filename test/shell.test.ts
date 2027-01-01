@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { agentShell, CHECK_TIMEOUT_S, markOf, settingsOf } from "../src/shell.ts";
+import { agentShell, CHECK_TIMEOUT_S, keptBack, LANE, markOf, settingsOf, WATCHER } from "../src/shell.ts";
 
 type Api = Parameters<typeof agentShell>[0];
 const answering = (result: object, calls: { command: string; timeout: number }[] = []) =>
@@ -45,6 +45,56 @@ it("takes an exit code and a timeout as the command's result, and refuses the re
 		/Nothing was recorded.*not available/,
 	);
 	await assert.rejects(answering({ ...error("switched off"), durationMs: 3 })("x", "/"), /switched off/);
+});
+
+/** An agent whose bash is refused with `message`, and whose lane, where it has one, answers exit code 3. */
+async function refusedBash(message: string, lane: boolean, how = {}) {
+	const calls: { name: string; command: string; timeout: number }[] = [];
+	const api = {
+		agent: async () => ({ callable: lane ? [{ name: LANE }] : [] }),
+		executeTool: async (name: string, args: { command: string; timeout: number }) => {
+			calls.push({ name, ...args });
+			return name === LANE
+				? { taskId: 2, isError: true, diagnostics: [], structuredOutput: { exitCode: 3, output: "two failed" } }
+				: { taskId: 1, isError: true, diagnostics: [{ severity: "error", code: "blocked", message }] };
+		},
+	} as unknown as Api;
+	const done = agentShell(api, context, { timeout: 70, ...how })("npm test", "/at");
+	return { calls, done: await done.catch((error) => String(error)) };
+}
+const HELD = `Tool call blocked: "npm test" is a heavy command here. Run it with ${LANE}.`;
+
+it("gives the lane what that holds back from bash, in a check and in a stage not marked heavy", async () => {
+	for (const stage of [false, true]) {
+		const { calls, done } = await refusedBash(HELD, true, { stage });
+		assert.deepEqual(done, { code: 3, output: "two failed" });
+		assert.deepEqual(
+			calls.map(({ name, timeout }) => [name, timeout]),
+			[
+				["bash", 70],
+				[LANE, 70],
+			],
+		);
+		const [, { command }] = calls as [unknown, { command: string }];
+		// The lane has a watcher of its own, and reads the folder only from a text it understands.
+		assert.equal(command.includes(WATCHER), false);
+		assert.match(command, /^cd '\/at' \|\| exit\n/);
+		assert.doesNotMatch(command, /\bcase\b/);
+	}
+});
+
+it("gives the lane nothing that another plugin blocks, nor where the agent has no lane", async () => {
+	for (const [message, lane] of [
+		[HELD, false],
+		["Tool call blocked: a person said no", true],
+	] as const) {
+		const { calls, done } = await refusedBash(message, lane);
+		assert.match(String(done), /Nothing was recorded.*blocked/);
+		assert.deepEqual(
+			calls.map(({ name }) => name),
+			["bash"],
+		);
+	}
 });
 
 for (const [what, how] of [
@@ -98,16 +148,17 @@ it("keeps git's hooks off in a stage, also where a command turns them on, and se
 		},
 	} as unknown as Api;
 	const command = `git init -q; mkdir on; printf '#!/bin/sh\\ntouch ran\\n' > on/post-commit; chmod +x on/post-commit
-git config core.hooksPath on; git commit -q --allow-empty -m x; git log -1 --format=%an; ls`;
+git config core.hooksPath on; git commit -q --allow-empty -m x; git log -1 --format=%an; ls; env | grep GIT_SSH`;
 	await writeFileSync(settingsOf(dir), "[user]\n\tname = Ann\n\temail = a@example.com\n");
 	await agentShell(api, context, { stage: true })(command, dir, dir);
 	const env = {
 		...process.env,
 		...{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "Eve", GIT_DIR: "/nowhere" },
+		...{ GIT_SSH_COMMAND: "ssh -4", GIT_SSH_OTHER: "1" },
 	};
 	assert.equal(
 		execFileSync("bash", ["-c", calls[0]!.command], { env, encoding: "utf8" }),
-		"Ann\non\nswarm-began\nswarm-settings\n",
+		"Ann\non\nswarm-began\nswarm-settings\nGIT_SSH_COMMAND=ssh -4\n",
 	);
 	rmSync(dir, { recursive: true });
 });
@@ -123,6 +174,7 @@ it("ends what a stage's command left running, keeps its exit code, and marks tha
 	} as unknown as Api;
 	const gitDir = join(dir, "it's");
 	mkdirSync(gitDir);
+	writeFileSync(settingsOf(gitDir), "");
 	const began = markOf(gitDir);
 	for (const code of [0, 3]) {
 		const command = `(trap '' TERM; sleep 60; true) >/dev/null 2>&1 & echo $! > pid; exit ${code}`;
@@ -134,5 +186,38 @@ it("ends what a stage's command left running, keeps its exit code, and marks tha
 		assert.equal(existsSync(began), true);
 		rmSync(began);
 	}
+	// The mark of the stage's command before it, in a shell that overwrites nothing.
+	writeFileSync(began, "");
+	writeFileSync(join(dir, "strict"), "set -C\n");
+	await agentShell(api, context, { stage: true })("exit 3", dir, gitDir);
+	const env = { ...process.env, BASH_ENV: join(dir, "strict") };
+	const strict = spawn("bash", ["-c", calls.at(-1)!.command], { detached: true, stdio: "ignore", env });
+	assert.equal(await new Promise((done) => strict.on("exit", done)), 3);
+	rmSync(began);
+	// Given up while it waited: its turn in the lane may still come.
+	mkdirSync(began);
+	await agentShell(api, context, { stage: true })("touch ran", dir, gitDir);
+	const refused = async () => {
+		for (const shell of ["bash", "sh"]) {
+			const child = spawn(shell, ["-c", calls.at(-1)!.command], { detached: true, stdio: "ignore" });
+			assert.notEqual(await new Promise((done) => child.on("exit", done)), 0);
+		}
+	};
+	await refused();
+	// Its folder is being removed, the settings first.
+	rmSync(settingsOf(gitDir));
+	rmSync(began, { recursive: true });
+	await refused();
+	assert.equal(existsSync(join(dir, "ran")), false);
 	rmSync(dir, { recursive: true });
+});
+
+it("says that a command may have begun when the mark's folder is made too late, or can't be", async () => {
+	const making = (ms: number, ok: boolean) =>
+		({ createDir: () => new Promise((done) => setTimeout(done, ms, { ok })) }) as unknown as Parameters<
+			typeof keptBack
+		>[0];
+	assert.equal(await keptBack(making(0, true), "/mark", 1000, context), true);
+	assert.equal(await keptBack(making(0, false), "/mark", 1000, context), false);
+	assert.equal(await keptBack(making(300, true), "/mark", 20, context), false);
 });

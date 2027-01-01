@@ -188,6 +188,8 @@ for (const point of ["before", "after"] as const)
 			withTicks(await swarmOf(ctx), "decide")!.approve({ revision: swarm.revision }, ctx),
 		).catch(() => {});
 		await reached.promise;
+		// A restart while the script runs fails it, and this model, unlike a real one, doesn't run it again.
+		if (point === "after") await asOwner((ctx) => told("Done.", ctx));
 		t = await t.restart(context);
 		await approving;
 		const heard = () =>
