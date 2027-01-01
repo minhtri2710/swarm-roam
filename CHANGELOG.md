@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Fixed: a check or a stage with a whole test suite or build was refused where the Heavy lane plugin holds those back from
+  `bash`, and recorded nothing. It goes through the lane now. Other commands run with `bash`, as before.
+- Fixed: a stage's commands in the lane got its `LANE_WORKERS` alone. Vitest, Cargo and Go get their own variables too,
+  unless the command changes folders itself.
+- Fixed: a stage that was stopped while it waited in the lane could be noted as not begun and then begin.
 - Fixed: a plan's card showed the goal and the members' names also to people who could no longer open the session, as after
   it was made Private. The card takes them from the swarm now, for who may read that; the Inbox's list and what is made
   from it say only that a swarm was planned. Cards from before hide them too, while this version runs.

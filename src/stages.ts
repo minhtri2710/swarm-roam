@@ -39,7 +39,7 @@ import {
 } from "../contract.ts";
 import { Repo, shortId } from "./git.ts";
 import { named, quoted } from "./prompts.ts";
-import { agentShell, LANE, markOf } from "./shell.ts";
+import { agentShell, hasLane, markOf } from "./shell.ts";
 
 const Swarm = described(str<SwarmId>(), "The swarm's id, from plan");
 
@@ -143,8 +143,9 @@ export function stageTools(
 	 */
 	const ended = async (api: ToolExecutionApi, swarm: SwarmId, run: string, mark: string, context: Context) => {
 		const say = async () => {
-			const there = await envOf(api).exists(mark, BACKGROUND_CONTEXT);
-			const began = !there.ok || there.value;
+			// One that still waits in the lane could begin after a mere look.
+			const kept = await envOf(api).createDir(mark, { recursive: false }, BACKGROUND_CONTEXT);
+			const began = !kept.ok;
 			await work(swarm, context, (to, ctx) => to.cut({ run, began }, ctx));
 		};
 		// The link may be down, and the call must end.
@@ -318,7 +319,7 @@ export function stageTools(
 						throw missed(arrived);
 					}
 					await work(swarm, context, (to, ctx) => to.ready(doing, ctx));
-					const lane = heavy && (await api.agent(context)).callable.some((tool) => tool.name === LANE);
+					const lane = heavy && (await hasLane(api, context));
 					const place = { session: session(), swarm, change, stage: name, commit, heavy, lane };
 					await inLine(
 						place,

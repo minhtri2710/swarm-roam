@@ -129,8 +129,11 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   and where the commit is, is not, or couldn't be asked: an address has 20 seconds to answer. Once all have it, you can let the stage pass without running it
   again. For a stage without a branch, as one that publishes a package, Swarm doesn't check that anything arrived.
 - Git runs no hooks in a stage. What a hook checked before a push has to be a stage of its own.
-- Heavy ones run one at a time on this Pi: through the Lane
-  plugin where the agent has its tool, otherwise by Swarm, which knows only its own heavy commands.
+- Heavy ones run one at a time on this Pi: through the Heavy lane plugin where the agent has its tool, otherwise by Swarm,
+  which knows only its own heavy commands. A command in the lane also gets the number of workers that the lane says fits
+  the machine, in the variables of Vitest, Cargo and Go too, unless it changes folders itself (`cd sub && npm test`): the
+  lane then sets only `LANE_WORKERS`. A stage not marked heavy goes there too when the lane holds its command back from `bash`; only what a
+  repository's `.pi/lane.json` names isn't found there, so mark such a stage heavy.
 - What you approved is what Swarm runs. But a checklist is the agent's word, and an agent with `bash` can push without the plugin: only credentials it doesn't
   have, or a rule of the git host, stop that.
 - **Stop members** also takes back your approvals of stages that have not run, and so does the approval of a changed
@@ -156,6 +159,12 @@ Swarm's settings: a workflow holds for the whole Pi. A change keeps the version 
   checkout, which git ignores.
 - A check runs its commands with the checking agent's own `bash` tool, ten minutes each. Without `bash` (switched off, or
   not among a subagent's tools), or when a plugin blocks the command, the check is refused and nothing is recorded. A stage of a change can set another limit.
+- Where the Heavy lane plugin holds a command of a check back from `bash`, as a whole test suite, the check runs it in the
+  lane. It waits for its turn there, which doesn't count towards the ten minutes. Swarm keeps no list of such commands: it
+  tries `bash` and goes by the lane's refusal, so the agent's conversation shows that refused call first. What a
+  repository's `.pi/lane.json` names isn't found in a command that changes folders itself. An agent without
+  the lane's tool can't run them, and then nothing is recorded. Without that plugin, with an older version of it, or
+  where a person turned the command off in the project, `bash` runs it as before.
 - A plugin that judges `bash` commands sees `cd '<checkout>' || exit` on the line before the check's command.
 - "The verifier edits nothing" and "only the verifier judges" are instructions, not locks. So is that an agent doesn't
   finish a swarm you stopped to start another by itself.
@@ -194,3 +203,5 @@ ln -sfn "$(npm root -g)/@earendil-works/pi-roam" node_modules/@earendil-works/pi
 npm run check
 npm test
 ```
+
+`LANE_ROAM=<checkout of lane-roam> npm test` runs `test/lane.test.ts` beside that plugin; unset, it runs where there is none.

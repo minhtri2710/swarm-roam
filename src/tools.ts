@@ -323,7 +323,8 @@ export function swarmTools(
 			name: "check",
 			description:
 				"Checks a commit and records the result, on `task` when given. Runs `commands` itself, in order, with your bash tool in a clean " +
-				"checkout of the commit (node_modules copied in, ten minutes each; they must not change the checkout); without bash, or when it is blocked, it refuses and records nothing. A pass " +
+				"checkout of the commit (node_modules copied in, ten minutes each; they must not change the checkout). A command the Heavy lane holds back from bash waits for its turn there, " +
+				"however long that takes: give a script that calls it no timeout. Without bash, or when it is blocked, it refuses and records nothing. A pass " +
 				"needs commands and is recorded as a fail when one doesn't exit 0; a fail may stand on its summary alone. Answers " +
 				"the result, unproven (why a pass doesn't yet prove a task with parts) and what the coordinator was told.",
 			parameters: obj({
