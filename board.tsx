@@ -299,7 +299,7 @@ function Post({ note, bee }: { readonly note: Note; readonly bee: (name: string)
 }
 
 /** A text, one that is longer cut after `lines` lines until opened. */
-function Fold({
+export function Fold({
 	text,
 	lines = 4,
 	onFold,
@@ -320,7 +320,12 @@ function Fold({
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(at);
-		return () => observer.disconnect();
+		// Another font can make more lines of it in a box that stays as high.
+		document.fonts.addEventListener("loadingdone", measure);
+		return () => {
+			observer.disconnect();
+			document.fonts.removeEventListener("loadingdone", measure);
+		};
 	}, [open, text]);
 	return (
 		<div>
