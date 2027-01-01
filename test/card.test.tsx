@@ -79,12 +79,51 @@ it("shows the plan no longer to a person who may not open the session any more",
 it("fits a long goal on a phone", async () => {
 	const { page: at } = await opened([], "participant", 1, { ...PLAN, goal: "x".repeat(4_000) });
 	await at.setViewport({ width: 380, height: 800, phone: true });
-	await at.screen.findByText("x".repeat(4_000), {}, SOON);
+	const text = await at.screen.findByText("x".repeat(4_000), {}, SOON);
+	assert.ok(text.scrollWidth <= text.clientWidth, "no word runs out of the card");
 	const { left, right } = (
 		await at.screen.findByRole("button", { name: "Approve and start" }, SOON)
 	).getBoundingClientRect();
 	assert.ok(left >= 0 && right <= 380, JSON.stringify({ left, right }));
 	assert.ok(document.documentElement.scrollWidth <= 380, String(document.documentElement.scrollWidth));
+});
+
+it("keeps Approve near on a phone under a long goal, which opens whole before it is approved", async () => {
+	const goal = Array.from({ length: 200 }, (_, n) => `Line ${n} of it.`).join("\n");
+	const { page: at, request } = await opened([], "participant", 1, { ...PLAN, goal });
+	await at.setViewport({ width: 380, height: 800, phone: true });
+	await settled();
+	const approve = await at.screen.findByRole("button", { name: "Approve and start" }, SOON);
+	const bottom = () => Math.round(approve.getBoundingClientRect().bottom);
+	assert.ok(bottom() <= 800, `Approve ends at ${bottom()}`);
+	const text = at.screen.getByText(/Line 199 of it/);
+	assert.equal(text.textContent, goal);
+	const more = at.screen.getByRole("button", { name: "Show all" });
+	assert.ok(more.getBoundingClientRect().height >= 44);
+	await at.user.click(more);
+	assert.equal(text.scrollHeight, text.clientHeight, "all of it shows");
+	assert.ok(bottom() > 2000, `Approve ends at ${bottom()}`);
+	// Folding brings the buttons up, under what may be the second press of a double one.
+	const less = at.screen.getByRole("button", { name: "Show less" });
+	await settled();
+	less.click();
+	await at.loaded();
+	approve.click();
+	await settled();
+	assert.deepEqual([approves(at), await endOf(request)], [0, "open"]);
+	await at.user.click(approve);
+	await waitFor(async () => assert.equal(await endOf(request), "Approved"), SOON);
+});
+
+it("offers Show all also for a goal that grows longer once the page's font is loaded", async () => {
+	const goal = Array.from({ length: 4 }, (_, n) => `Line ${n} of it`).join("\n");
+	const { page: at } = await opened([], "participant", 1, { ...PLAN, goal });
+	const text = await at.screen.findByText(/Line 3 of it/, {}, SOON);
+	assert.equal(button(at, "Show all"), null);
+	text.style.wordSpacing = "60rem";
+	assert.ok(text.scrollHeight > text.clientHeight + 1, "cut, in a box as high as before");
+	document.fonts.dispatchEvent(new Event("loadingdone"));
+	await at.screen.findByRole("button", { name: "Show all" }, SOON);
 });
 
 it("approves nothing from a card whose plan changed, and leaves Open", async () => {

@@ -15,7 +15,7 @@ import {
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./board.module.css";
-import { BoardTab } from "./board.tsx";
+import { BoardTab, Fold } from "./board.tsx";
 import { CARD_ANSWERS, type PlanCard, SwarmKind, type WaitCard } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -178,7 +178,9 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 	const decide = hold.kind === "ready" ? hold.held.can.decide : undefined;
 	const waits = swarm !== undefined && !swarm.approved && swarm.finished === undefined;
 	const same = approving || (waits && swarm.revision === input.revision);
-	const tooSoon = useTooSoon(`${hold.kind} ${waits} ${same}`);
+	/** Folding the goal moves the buttons. */
+	const [folds, setFolds] = useState(0);
+	const tooSoon = useTooSoon(`${hold.kind} ${waits} ${same} ${folds}`);
 	const { buttons, slid } = useSlid();
 	if (hold.kind === "loading") return null;
 	const press =
@@ -205,7 +207,7 @@ function Waiting({ input, workspace, canAnswer, pending, failed, answer }: Props
 				<Text>{t("cardGone")}</Text>
 			) : same ? (
 				<>
-					<Text className={styles.text}>{swarm.goal}</Text>
+					<Fold onFold={() => setFolds(folds + 1)} text={swarm.goal} />
 					<Text className={styles.faded}>{t("cardBriefs")}</Text>
 					{/* biome-ignore lint/a11y/useSemanticElements: without its dots Safari reads it as no list */}
 					{/* biome-ignore lint/a11y/noRedundantRoles: the same */}
