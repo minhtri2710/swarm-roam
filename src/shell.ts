@@ -1,7 +1,7 @@
 // The commands of a check, run through the calling agent's own bash tool: what withholds or blocks bash for the agent
 // (a switch, a subagent's tools, a plugin's beforeTool) holds for them too. Only one that the Lane plugin holds back
 // from bash goes through its tool instead.
-import type { Context } from "@earendil-works/pi-roam/v1";
+import { type Context, sleep } from "@earendil-works/pi-roam/v1";
 import type { ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import { quoted as told } from "./prompts.ts";
 
@@ -23,6 +23,16 @@ export type Shell = (
 /** What a stage's command leaves once it begins. Whoever makes a folder there first keeps it from ever beginning. */
 export const markOf = (gitDir: string) => `${gitDir}/swarm-began`;
 export const settingsOf = (gitDir: string) => `${gitDir}/swarm-settings`;
+
+/**
+ * Keeps the command that `mark` is for from ever beginning; false: it may have begun. So may one whose answer takes longer
+ * than `ms`: the folder may be half removed by then, and with it the mark that the command left.
+ */
+export const keptBack = (env: NonNullable<ToolExecutionApi["env"]>, mark: string, ms: number, context: Context) =>
+	Promise.race([
+		env.createDir(mark, { recursive: false }, context).then(({ ok }) => ok),
+		sleep(ms, context).then(() => false),
+	]);
 
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
@@ -76,9 +86,10 @@ export const agentShell =
 		{ timeout = CHECK_TIMEOUT_S, heavy, stage = false }: How = {},
 	): Shell =>
 	async (command, folder, gitDir) => {
-		// The settings go first when the folder is removed, and with it what keeps the command from beginning.
+		// The settings go first when the folder is removed, and with it what keeps the command from beginning. ">|": a
+		// shell may be set to overwrite nothing, and an earlier command of the stage left the mark.
 		const mark =
-			gitDir === undefined ? "" : `: > ${quoted(markOf(gitDir))} && [ -f ${quoted(settingsOf(gitDir))} ] || exit\n`;
+			gitDir === undefined ? "" : `: >| ${quoted(markOf(gitDir))} && [ -f ${quoted(settingsOf(gitDir))} ] || exit\n`;
 		const settings = onlyWith(gitDir === undefined ? "/dev/null" : settingsOf(gitDir));
 		const body = stage ? `${settings}${mark}(\n${command}${ENDS}` : command;
 		// The folder comes first: the Lane plugin reads there which workers fit, and in a check what the repository names heavy.

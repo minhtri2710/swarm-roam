@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { agentShell, CHECK_TIMEOUT_S, LANE, markOf, settingsOf, WATCHER } from "../src/shell.ts";
+import { agentShell, CHECK_TIMEOUT_S, keptBack, LANE, markOf, settingsOf, WATCHER } from "../src/shell.ts";
 
 type Api = Parameters<typeof agentShell>[0];
 const answering = (result: object, calls: { command: string; timeout: number }[] = []) =>
@@ -186,6 +186,14 @@ it("ends what a stage's command left running, keeps its exit code, and marks tha
 		assert.equal(existsSync(began), true);
 		rmSync(began);
 	}
+	// The mark of the stage's command before it, in a shell that overwrites nothing.
+	writeFileSync(began, "");
+	writeFileSync(join(dir, "strict"), "set -C\n");
+	await agentShell(api, context, { stage: true })("exit 3", dir, gitDir);
+	const env = { ...process.env, BASH_ENV: join(dir, "strict") };
+	const strict = spawn("bash", ["-c", calls.at(-1)!.command], { detached: true, stdio: "ignore", env });
+	assert.equal(await new Promise((done) => strict.on("exit", done)), 3);
+	rmSync(began);
 	// Given up while it waited: its turn in the lane may still come.
 	mkdirSync(began);
 	await agentShell(api, context, { stage: true })("touch ran", dir, gitDir);
@@ -202,4 +210,14 @@ it("ends what a stage's command left running, keeps its exit code, and marks tha
 	await refused();
 	assert.equal(existsSync(join(dir, "ran")), false);
 	rmSync(dir, { recursive: true });
+});
+
+it("says that a command may have begun when the mark's folder is made too late, or can't be", async () => {
+	const making = (ms: number, ok: boolean) =>
+		({ createDir: () => new Promise((done) => setTimeout(done, ms, { ok })) }) as unknown as Parameters<
+			typeof keptBack
+		>[0];
+	assert.equal(await keptBack(making(0, true), "/mark", 1000, context), true);
+	assert.equal(await keptBack(making(0, false), "/mark", 1000, context), false);
+	assert.equal(await keptBack(making(300, true), "/mark", 20, context), false);
 });
